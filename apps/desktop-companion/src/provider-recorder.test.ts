@@ -1849,16 +1849,16 @@ describe("expired unused meeting setup", () => {
       expect(f.authority).not.toHaveBeenCalled(); expect(f.nativeStart).not.toHaveBeenCalled();
     } };
   }
-  it.each(["recommended", "manual"] as const)("starts the first %s call after setup expires with fresh ownership", async choice => {
+  it.each(["Zoom Meeting", "Invented manual call"])("starts the first explicitly chosen call titled %s after setup expires with fresh ownership", async title => {
     const f = await fixture(true); interruptedDriver(f);
-    const selected = { application: "us.zoom.xos" as const, processID: 41, windowID: 42,
-      title: choice === "recommended" ? "Zoom Meeting" : "Invented manual call" };
+    const selected = { application: "us.zoom.xos" as const, processID: 41, windowID: 42, title };
     const list = vi.fn(async () => [selected]), mount = vi.fn(f.options.authorizeMount);
     const bff = f.options.createBff(f.abort.signal), renew = vi.spyOn(bff, "renewLease");
     const setup = await prepared(f, { listMeetingWindows: list, authorizeMount: mount });
     const link = wire(setup.recorder), view = await connectDesktopRecorderView(link.port, f.session.id, f.abort.signal);
     try {
-      if (choice === "manual") await setup.recorder.selectMeetingWindow(setup.recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
+      expect(setup.recorder.snapshot.desktop!.meetingWindows!.selectedId).toBeNull();
+      await setup.recorder.selectMeetingWindow(setup.recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
       await setup.expire();
       await view.controller.resumeRecording!();
       expect(view.controller.snapshot).toMatchObject({ state: "recording", recordedChunks: 0, desktop: { coverage: "aligned" } });
@@ -1871,7 +1871,7 @@ describe("expired unused meeting setup", () => {
       expect(active.continuation?.firstSequenceNumber).toBe(0);
     } finally { await link.boundary.dispose(); vi.useRealTimers(); await f.close(); }
   });
-  it.each(["changed", "ambiguous", "denied", "revoked"] as const)("rejects %s call state before renewing expired unused setup", async failure => {
+  it.each(["changed", "unchosen", "denied", "revoked"] as const)("rejects %s call state before renewing expired unused setup", async failure => {
     const f = await fixture(true), mount = vi.fn(f.options.authorizeMount);
     const selected = { application: "com.google.Chrome" as const, processID: 41, windowID: 42, title: "Meet - abc-defg-hij" };
     let windows: NativeMeetingWindow[] = [selected], denied = false;
@@ -1879,9 +1879,9 @@ describe("expired unused meeting setup", () => {
     const setup = await prepared(f, { listMeetingWindows: list, authorizeMount: mount });
     const bff = f.options.createBff(f.abort.signal), renew = vi.spyOn(bff, "renewLease");
     try {
+      if (failure !== "unchosen") await setup.recorder.selectMeetingWindow(setup.recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
       await setup.expire();
       if (failure === "changed") windows = [{ ...selected, title: "Meet - klm-nopq-rst" }];
-      if (failure === "ambiguous") windows = [selected, { application: "us.zoom.xos", processID: 43, windowID: 44, title: "Zoom Meeting" }];
       if (failure === "denied") denied = true;
       if (failure === "revoked") f.abort.abort();
       await expect(Promise.resolve().then(() => setup.recorder.resumeRecording())).rejects.toThrow();
@@ -1902,6 +1902,7 @@ describe("expired unused meeting setup", () => {
     let windows = [selected]; const recorder = await f.open({ listMeetingWindows: async () => windows });
     const renew = vi.spyOn(f.options.createBff(f.abort.signal), "renewLease");
     try {
+      await recorder.selectMeetingWindow(recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
       await recorder.startRecording(); await driver.interrupt(savedChunk);
       await vi.waitFor(() => expect(recorder.snapshot).toMatchObject({ state: "paused", desktop: { phase: "interrupted" } }));
       const before = await f.options.flowStore.getActiveCaptureState(); renew.mockClear();
@@ -1931,20 +1932,25 @@ describe("expired unused meeting setup", () => {
 });
 
 describe("deliberate desktop input selection", () => {
-  it("recommends the unique visible call among thirty windows without mounting or starting capture", async () => {
+  it.each([
+    "Chrome — Meet - abc-defg-hij", "Chrome — Meet — abc-defg-hij — Google Chrome", "Zoom — Zoom Meeting", "Zoom Webinar",
+  ])("never selects a call from its title %s among thirty windows, mounts or starts capture without a choice", async title => {
     const f = await fixture(true), mount = vi.fn(f.options.authorizeMount);
-    const meet = { application: "com.google.Chrome" as const, processID: 41, windowID: 42, title: "Chrome — Meet - abc-defg-hij" };
-    const windows = [...Array.from({length:30},(_,n)=>({...meet,windowID:n+100,title:`Invented document ${n}`})),meet];
+    const call = { application: title.includes("Zoom") ? "us.zoom.xos" as const : "com.google.Chrome" as const, processID: 41, windowID: 42, title };
+    const windows = [...Array.from({length:30},(_,n)=>({...call,windowID:n+100,title:`Invented document ${n}`})),call];
     const recorder = await f.open({prepareInBackground:true,listMeetingWindows:async()=>windows,authorizeMount:mount});
     try {
       await vi.waitFor(()=>expect(recorder.snapshot.desktop?.phase).toBe("ready"));
       const catalog = recorder.snapshot.desktop!.meetingWindows!;
-      expect(catalog.windows).toHaveLength(31);expect(catalog.windows.find(row=>row.id===catalog.selectedId)?.title).toBe(meet.title);
+      expect(catalog.windows).toHaveLength(31);expect(catalog.selectedId).toBeNull();
+      await expect(recorder.startRecording()).rejects.toThrow();
+      expect(recorder.snapshot.statusCode).toBe("capture_call_selection_required");
+      expect(recorder.snapshot.desktop!.meetingWindows!.selectedId).toBeNull();
       expect(mount).not.toHaveBeenCalled();expect(f.authority).not.toHaveBeenCalled();expect(f.nativeStart).not.toHaveBeenCalled();
       expect(f.selectWindow).not.toHaveBeenCalled();expect(recorder.snapshot.desktop?.inputSignal).toEqual({microphone:null,meetingAudio:null});
     } finally {await f.close();}
   });
-  it.each(["title", "pid", "window", "ambiguous", "denied"] as const)("revalidates %s before mount or Core Start and never substitutes a newly recommended call", async change => {
+  it.each(["title", "pid", "window", "denied"] as const)("revalidates %s before mount or Core Start and never substitutes another call", async change => {
     const f = await fixture(true), mount = vi.fn(f.options.authorizeMount);
     const meet = { application: "com.google.Chrome" as const, processID: 41, windowID: 42, title: "Meet - abc-defg-hij" };
     let windows: NativeMeetingWindow[] = [meet], denied = false;
@@ -1953,17 +1959,17 @@ describe("deliberate desktop input selection", () => {
     }});
     try {
       await vi.waitFor(()=>expect(recorder.snapshot.desktop?.phase).toBe("ready"));
-      const old = recorder.snapshot.desktop!.meetingWindows!.selectedId;
+      const old = recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id;
+      await recorder.selectMeetingWindow(old);
       if(change==="title") windows=[{...meet,title:"Meet - klm-nopq-rst"}];
       if(change==="pid") windows=[{...meet,processID:43}];
       if(change==="window") windows=[{...meet,windowID:44}];
-      if(change==="ambiguous") windows=[meet,{application:"us.zoom.xos",processID:45,windowID:46,title:"Zoom Meeting"}];
       if(change==="denied") denied=true;
       await expect(recorder.startRecording()).rejects.toThrow();
       expect(mount).not.toHaveBeenCalled();expect(f.authority).not.toHaveBeenCalled();expect(f.nativeStart).not.toHaveBeenCalled();
       expect(f.selectWindow).not.toHaveBeenCalled();expect(recorder.snapshot.desktop!.meetingWindows!.selectedId).not.toBe(old);
       expect(recorder.snapshot.desktop?.phase).toBe("ready");
-      const statusCode = change === "denied" ? "capture_call_unavailable" : change === "ambiguous" ? "capture_call_selection_required" : "capture_call_changed";
+      const statusCode = change === "denied" ? "capture_call_unavailable" : "capture_call_changed";
       expect(recorder.snapshot.statusCode).toBe(statusCode);
       expect(parseDesktopRecorderState({ recorderId: crypto.randomUUID(), revision: 1, snapshot: recorder.snapshot }).snapshot.statusCode).toBe(statusCode);
       expect(recorder.snapshot.statusCode).not.toContain("Invented screen denial");
@@ -1973,28 +1979,32 @@ describe("deliberate desktop input selection", () => {
       expect(mount).not.toHaveBeenCalled();expect(f.authority).not.toHaveBeenCalled();expect(f.nativeStart).not.toHaveBeenCalled();
     } finally {await f.close();}
   });
-  it("retains a closed preparation recommendation's provenance through its opaque-ID handoff", async () => {
+  it("hands off only a deliberate preparation choice through its opaque ID", async () => {
     const f = await fixture(true), mount = vi.fn(f.options.authorizeMount);
     const meet = {application:"com.google.Chrome" as const,processID:41,windowID:42,title:"Meet - abc-defg-hij"};
-    let windows: NativeMeetingWindow[] = [meet];
+    const windows: NativeMeetingWindow[] = [meet];
     const inputs = {getSnapshot:()=>({status:"ready",inputDevices:[],selectedInputId:null,microphone:null}),
       subscribe:()=>()=>undefined,startCheck:async()=>undefined,close:async()=>undefined} as unknown as NativeMicrophoneInputService;
     const preflight = new DesktopAudioPreflight(inputs,async()=>windows), port = await preflight.open(new AbortController().signal);
-    await port.selectDesktopAudio!("meeting");const id = port.getSnapshot().meetingWindows!.selectedId!;await port.close();
-    expect(preflight.selectedMeetingWindowId).toBeNull();
-    const recorder = await f.open({prepareInBackground:true,authorizeMount:mount,listMeetingWindows:async()=>windows,
-      meetingWindowChoices:()=>preflight.meetingWindowChoices,selectedMeetingWindowId:()=>preflight.selectedMeetingWindowId});
+    await port.selectDesktopAudio!("meeting");
+    expect(port.getSnapshot().meetingWindows!.selectedId).toBeNull();
+    const id = port.getSnapshot().meetingWindows!.windows[0]!.id;
+    const handoff = {meetingWindowChoices:()=>preflight.meetingWindowChoices,selectedMeetingWindowId:()=>preflight.selectedMeetingWindowId};
+    const unchosen = await f.open({prepareInBackground:true,authorizeMount:mount,listMeetingWindows:async()=>windows,...handoff});
+    const later = await fixture(true), laterMount = vi.fn(later.options.authorizeMount);
     try {
-      await vi.waitFor(()=>expect(recorder.snapshot.desktop?.phase).toBe("ready"));await recorder.selectMeetingWindow(id);
-      windows=[meet,{application:"us.zoom.xos",processID:43,windowID:44,title:"Zoom Webinar"}];
-      await expect(recorder.startRecording()).rejects.toThrow();
-      expect(recorder.snapshot.desktop?.meetingWindows?.selectedId).toBeNull();
+      await vi.waitFor(()=>expect(unchosen.snapshot.desktop?.phase).toBe("ready"));
+      expect(unchosen.snapshot.desktop?.meetingWindows?.selectedId).toBeNull();
+      await expect(unchosen.startRecording()).rejects.toThrow();
+      expect(unchosen.snapshot.statusCode).toBe("capture_call_selection_required");
       expect(mount).not.toHaveBeenCalled();expect(f.authority).not.toHaveBeenCalled();expect(f.nativeStart).not.toHaveBeenCalled();
-      // A subsequent deliberate choice among these calls is permitted, with
-      // its own fresh title check before any capture authority is requested.
-      await recorder.selectMeetingWindow(id);await recorder.refreshMeetingWindows();
-      expect(recorder.snapshot.desktop?.meetingWindows?.selectedId).toBe(id);
-    } finally {await f.close();}
+      await port.selectMeetingWindow!(id);
+      expect(preflight.meetingWindowChoices.find(row=>row.id===id)?.selection).toBe("explicit");
+      const chosen = await later.open({prepareInBackground:true,authorizeMount:laterMount,listMeetingWindows:async()=>windows,...handoff});
+      await vi.waitFor(()=>expect(chosen.snapshot.desktop?.phase).toBe("ready"));
+      expect(chosen.snapshot.desktop?.meetingWindows?.selectedId).toBe(id);
+      expect(laterMount).not.toHaveBeenCalled();expect(later.authority).not.toHaveBeenCalled();expect(later.nativeStart).not.toHaveBeenCalled();
+    } finally {await port.close();await later.close();await f.close();}
   });
   it("checks an explicit manual window's current title before capture authority", async () => {
     const f = await fixture(true), mount = vi.fn(f.options.authorizeMount);
@@ -2023,6 +2033,7 @@ describe("deliberate desktop input selection", () => {
     const recorder = await f.open({prepareInBackground:true,authorizeMount:mount,listMeetingWindows:async()=>windows});
     try {
       await vi.waitFor(()=>expect(recorder.snapshot.desktop?.phase).toBe("ready"));
+      await recorder.selectMeetingWindow(recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
       const starting = recorder.startRecording(), rejected = expect(starting).rejects.toThrow();await entered.promise;
       windows=[{...selected,title:"Meet - klm-nopq-rst"}];reply.resolve();await rejected;
       expect(mount).toHaveBeenCalledOnce();expect(f.authority).not.toHaveBeenCalled();expect(f.nativeStart).not.toHaveBeenCalled();
@@ -2037,6 +2048,7 @@ describe("deliberate desktop input selection", () => {
     const recorder = await f.open({prepareInBackground:true,authorizeMount:mount,listMeetingWindows:list});
     try {
       await vi.waitFor(()=>expect(recorder.snapshot.desktop?.phase).toBe("ready"));
+      await recorder.selectMeetingWindow(recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
       const starting = recorder.startRecording(), rejected = expect(starting).rejects.toThrow();
       await vi.waitFor(()=>expect(list).toHaveBeenCalledTimes(2));
       await (action==="pause"?recorder.pauseRecording():action==="finish"?recorder.stopRecording():recorder.deactivate());await rejected;
@@ -2052,6 +2064,7 @@ describe("deliberate desktop input selection", () => {
     let windows = [selected];const recorder = await f.open({listMeetingWindows:async()=>windows});
     const bff = f.options.createBff(f.abort.signal), renew = vi.spyOn(bff,"renewLease");
     try {
+      await recorder.selectMeetingWindow(recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
       await recorder.startRecording();await driver.interrupt(true);
       await vi.waitFor(()=>expect(recorder.snapshot).toMatchObject({state:"paused",desktop:{phase:"interrupted"}}));
       renew.mockClear();expect(f.authority).toHaveBeenCalledOnce();
@@ -2068,6 +2081,7 @@ describe("deliberate desktop input selection", () => {
     const selected = {application:"com.google.Chrome" as const,processID:41,windowID:42,title:"Meet - abc-defg-hij"};
     let windows = [selected];const list = vi.fn(async()=>windows), recorder = await f.open({autoReconnectMeeting:true,listMeetingWindows:list});
     try {
+      await recorder.selectMeetingWindow(recorder.snapshot.desktop!.meetingWindows!.windows[0]!.id);
       await recorder.startRecording();windows=[{...selected,title:"Meet - klm-nopq-rst"}];sink.onFailure("meeting_disconnected");
       await vi.waitFor(()=>expect(list).toHaveBeenCalledTimes(3));
       expect(f.authority).toHaveBeenCalledOnce();expect(f.nativeStart).toHaveBeenCalledOnce();
@@ -2119,7 +2133,7 @@ describe("deliberate desktop input selection", () => {
     vi.spyOn(bff, "renewLease").mockImplementation(async (...args) => { entered = true; await reply.promise; return renew(...args); });
     const window = { application: "us.zoom.xos" as const, processID: 41, windowID: 42, title: "Synthetic call" }, id = crypto.randomUUID();
     const recorder = await f.open({ autoReconnectMeeting: true, listMeetingWindows: async () => [window],
-      meetingWindowChoices: () => [{ id, value: window }], selectedMeetingWindowId: () => id });
+      meetingWindowChoices: () => [{ id, value: window, selection: "explicit" as const }], selectedMeetingWindowId: () => id });
     let stopped: Promise<void> | undefined;
     try {
       await recorder.startRecording(); await sink.onPcmPacket({ firstFrame: 0, pcmBytes: new Uint8Array(3200) });
@@ -2149,7 +2163,7 @@ describe("deliberate desktop input selection", () => {
     });
     const window = { application: "us.zoom.xos" as const, processID: 41, windowID: 42, title: "Synthetic call" }, id = crypto.randomUUID();
     const recorder = await f.open({ autoReconnectMeeting: true, listMeetingWindows: async () => [window],
-      meetingWindowChoices: () => [{ id, value: window }], selectedMeetingWindowId: () => id, authority: { authorizeStart: authority } });
+      meetingWindowChoices: () => [{ id, value: window, selection: "explicit" as const }], selectedMeetingWindowId: () => id, authority: { authorizeStart: authority } });
     let stopped: Promise<void> | undefined;
     try {
       await recorder.startRecording(); await sink.onPcmPacket({ firstFrame: 0, pcmBytes: new Uint8Array(3200) });
@@ -2169,7 +2183,7 @@ describe("deliberate desktop input selection", () => {
     const selected = { application: "us.zoom.xos" as const, processID: 42, windowID: 74, title: "Synthetic call" };
     let values = [selected];
     const id = crypto.randomUUID(), recorder = await f.open({ listMeetingWindows: async () => values,
-      meetingWindowChoices: () => [{id,value:selected}], selectedMeetingWindowId: () => id });
+      meetingWindowChoices: () => [{id,value:selected,selection:"explicit" as const}], selectedMeetingWindowId: () => id });
     try {
       expect(recorder.snapshot.desktop?.meetingWindows?.selectedId).toBe(id);
       expect(f.nativeStart).not.toHaveBeenCalled();
@@ -2218,7 +2232,7 @@ describe("deliberate desktop input selection", () => {
     const window={application:"us.zoom.xos" as const,processID:41,windowID:42,title:"Synthetic call"}, id=crypto.randomUUID();
     const retired=vi.fn(async()=>{if(starts===1){entered.resolve();await retirement.promise;}});
     const recorder=await f.open({autoReconnectMeeting:true,listMeetingWindows:async()=>[window],
-      meetingWindowChoices:()=>[{id,value:window}],selectedMeetingWindowId:()=>id,retireSource:retired});
+      meetingWindowChoices:()=>[{id,value:window,selection:"explicit" as const}],selectedMeetingWindowId:()=>id,retireSource:retired});
     try {
       await recorder.startRecording(); await sink.onPcmPacket({firstFrame:0,pcmBytes:new Uint8Array(3200)}); sink.onFailure("meeting_disconnected");
       expect(recorder.snapshot.reconnecting).toBe(true); expect(f.nativeStart).toHaveBeenCalledOnce();

@@ -82,8 +82,7 @@ export async function configureConsentedRecorder(controller: ProviderRecorderCon
         || !controller.snapshot.desktop?.meetingWindows?.windows.some(row => row.id === choice.meetingWindowId)) {
         throw new Error("consent_preparation_call_unavailable");
       }
-      // Re-selecting an already accepted automatic call would make it explicit
-      // in main, incorrectly changing the later ambiguity guard's provenance.
+      // Main holds only deliberate choices; an unchanged one needs no re-selection.
       if (controller.snapshot.desktop.meetingWindows?.selectedId !== choice.meetingWindowId) await controller.selectMeetingWindow(choice.meetingWindowId);
       check();
       if (controller.snapshot.desktop?.meetingWindows?.selectedId !== choice.meetingWindowId) throw new Error("consent_preparation_call_unconfirmed");
