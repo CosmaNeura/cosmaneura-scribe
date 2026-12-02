@@ -1,5 +1,7 @@
 # Automatic selection of the visible telehealth call
 
+Superseded by `2026-12-02-explicit-call-selection.md`: main no longer selects a call from a window title.
+
 The owner requested that providers avoid choosing among Chrome/Zoom windows before recording. This follows the merged recording-access repair in PR #341. Mac build 85 has not been signed or installed; its pending binding will be superseded with this reviewed change so the owner receives one replacement of build 84. iPhone 70 continues from the frozen, reviewed PR #341 source because the call picker is a desktop feature.
 
 Risk: Tier 2 for selecting an audio capture target. Consent, the server start decision, source authority, custody, indicators and confirmed stop remain mandatory. This change recommends a source from already-authorized window metadata and never starts recording, checks consent or grants permissions automatically.
