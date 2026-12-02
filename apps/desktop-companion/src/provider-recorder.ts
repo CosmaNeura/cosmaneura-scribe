@@ -18,7 +18,7 @@ import type { DesktopPCMCoverage } from "./native-pcm-driver.js";
 import type { NativeMeetingWindow } from "./native-provider-presentation.js";
 import { NativeProcessPCMDriver, type AuthorizedDesktopSelection, type NativeProcessDriverOptions } from "./native-process-driver.js";
 import type { NativeMicrophoneInputService } from "./native-microphone-inputs.js";
-import { readMeetingWindows, recommendedCallWindow, sameCallWindow, type MeetingWindowChoice } from "./meeting-window-choice.js";
+import { readMeetingWindows, sameCallWindow, type MeetingWindowChoice } from "./meeting-window-choice.js";
 
 /** Saved server receipts, supplied to the backend for verification, not authority. */
 export interface PreparedDesktopCapture {
@@ -117,7 +117,6 @@ export class DesktopProviderRecorder implements ProviderRecorderController {
   private meetingWindows: MeetingWindowChoice[] = [];
   private meetingWindowId: string | null = null;
   private meetingWindowExplicit = false;
-  private inheritedRecommendedIds = new Set<string>();
   private handoffCatalogRead = false;
   private meetingWindowsUnavailable = false;
   private choosingWindow = false;
@@ -473,19 +472,18 @@ export class DesktopProviderRecorder implements ProviderRecorderController {
     const host = this.options.meetingWindowChoices?.() ?? [];
     const preferred = this.meetingWindowId ?? (!this.handoffCatalogRead ? this.options.selectedMeetingWindowId?.() ?? null : null);
     const explicit = this.meetingWindowExplicit || !this.handoffCatalogRead && preferred !== null
-      && host.find(row => row.id === preferred)?.selection !== "recommended";
+      && host.find(row => row.id === preferred)?.selection === "explicit";
     const previous = [...this.meetingWindows, ...host];
-    if (!this.handoffCatalogRead) {
-      this.inheritedRecommendedIds = new Set(host.filter(row => row.selection === "recommended").map(row => row.id));
-      this.handoffCatalogRead = true;
-    }
+    this.handoffCatalogRead = true;
     this.meetingWindowId = null; this.meetingWindows = []; this.meetingWindowsUnavailable = false; this.publish();
     try {
       const rows = await readMeetingWindows(this.options.listMeetingWindows!, signal); this.requireOpen();
       if (signal.aborted) throw unavailable();
       this.meetingWindows = rows.map(value => ({ id: previous.find(row => sameCallWindow(row.value, value))?.id ?? crypto.randomUUID(), value }));
+      // Only a deliberate choice of this complete identity survives a fresh
+      // catalogue; nothing is ever selected from a window's title.
       this.meetingWindowExplicit = explicit && this.meetingWindows.some(row => row.id === preferred);
-      this.meetingWindowId = this.meetingWindowExplicit ? preferred : recommendedCallWindow(this.meetingWindows)?.id ?? null;
+      this.meetingWindowId = this.meetingWindowExplicit ? preferred : null;
     } catch { this.requireOpen(); this.meetingWindowExplicit = false; this.meetingWindowsUnavailable = true;
       if (signal.aborted) throw unavailable();
     } finally { this.publish(); }
@@ -496,9 +494,7 @@ export class DesktopProviderRecorder implements ProviderRecorderController {
       if (!this.options.listMeetingWindows || this.audioMode !== "meeting" || this.initializing || this.operation || this.captureMayBeActive || this.stopping
         || !this.meetingWindows.some(row => row.id === id)) throw unavailable();
       this.meetingWindowId = id;
-      // Preparation's first opaque-ID handoff retains its automatic provenance.
-      // A later provider choice is explicit, including choosing among two calls.
-      this.meetingWindowExplicit = !this.inheritedRecommendedIds.delete(id);
+      this.meetingWindowExplicit = true;
       if (this.callChoiceFailure !== null) this.startFailed = false;
       this.callChoiceFailure = null;
       this.publish(); return Promise.resolve();
@@ -577,25 +573,23 @@ export class DesktopProviderRecorder implements ProviderRecorderController {
     } catch (error) {
       this.startFailed = !attempt.signal.aborted;
       throw error;
-    } finally { this.selectedWindow = null; this.initializationProbe = null; this.inheritedRecommendedIds.clear(); }
+    } finally { this.selectedWindow = null; this.initializationProbe = null; }
   }
   private async checkedInlineWindow(attempt: AbortController, generation: number,
     expected?: NativeMeetingWindow): Promise<NativeMeetingWindow> {
     const row = this.meetingWindows.find(row => row.id === this.meetingWindowId);
     if (this.meetingWindowsUnavailable) throw this.callSelectionError("capture_call_unavailable");
-    if (!row) throw this.callSelectionError("capture_call_selection_required");
+    if (!row || !this.meetingWindowExplicit) throw this.callSelectionError("capture_call_selection_required");
     if (expected && !sameCallWindow(row.value, expected)) throw this.callSelectionError("capture_call_changed");
-    const explicit = this.meetingWindowExplicit;
     // Re-read before mount/Start authority: a Chrome window may still have the
-    // same PID/window ID after its visible tab changes. A changed/ambiguous
-    // recommendation is published for a new provider action, never substituted
-    // in this attempt. Native capture retains its independent identity checks.
+    // same PID/window ID after its visible tab changes. A changed call is
+    // published for a new provider action, never substituted in this attempt.
+    // Native capture retains its independent identity checks.
     await this.loadMeetingWindows(AbortSignal.any([this.signal, attempt.signal])); this.requireAttempt(attempt, generation);
     const fresh = this.meetingWindows.find(candidate => sameCallWindow(candidate.value, row.value));
     if (this.meetingWindowsUnavailable) throw this.callSelectionError("capture_call_unavailable");
-    if (!fresh) throw this.callSelectionError("capture_call_changed");
-    if (!explicit && recommendedCallWindow(this.meetingWindows)?.id !== fresh.id) throw this.callSelectionError("capture_call_selection_required");
-    this.meetingWindowId = fresh.id; this.meetingWindowExplicit = explicit; this.publish();
+    if (!fresh || fresh.id !== row.id || !this.meetingWindowExplicit) throw this.callSelectionError("capture_call_changed");
+    this.meetingWindowId = fresh.id; this.publish();
     return fresh.value;
   }
   private callSelectionError(code: NonNullable<DesktopProviderRecorder["callChoiceFailure"]>): Error {
@@ -744,7 +738,7 @@ export class DesktopProviderRecorder implements ProviderRecorderController {
     this.deactivated = true; this.cancelContinuation(); this.abort.abort(); this.attempt?.abort();
     this.readySourceAbort?.abort();
     if (this.readySourceTimer !== undefined) clearTimeout(this.readySourceTimer);
-    this.meetingWindowId = null; this.meetingWindowExplicit = false; this.inheritedRecommendedIds.clear();
+    this.meetingWindowId = null; this.meetingWindowExplicit = false;
     // Interrupt startup now, then await all prior work before releasing custody.
     const halted = this.halt(); void halted.catch(() => undefined);
     this.closing = (async () => {
