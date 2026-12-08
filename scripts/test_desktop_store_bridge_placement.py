@@ -33,8 +33,11 @@ class StoreBridgePlacementTests(unittest.TestCase):
                         "uploadOrigins": ["https://synthblob01.blob.core.windows.net"]}) + "\n"
         )
         auth_info.write_bytes(plistlib.dumps({"CosmasNativeAuth": {"enabled": True}}))
-        (resources / "host-build.json").write_text(json.dumps({"proposed_electron_version": "44.9.1"}))
-        self.framework_info = self.application / "Contents/Frameworks/Electron Framework.framework/Resources/Info.plist"
+        (resources / "host-build.json").write_text(
+            json.dumps({"proposed_electron_version": "44.9.1"})
+        )
+        framework = self.application / "Contents/Frameworks/Electron Framework.framework"
+        self.framework_info = framework / "Resources/Info.plist"
         self.framework_info.parent.mkdir(parents=True)
         self.framework_info.write_bytes(plistlib.dumps({"CFBundleVersion": "44.9.1"}))
         self.source = self.root / "unsigned-bridge"
