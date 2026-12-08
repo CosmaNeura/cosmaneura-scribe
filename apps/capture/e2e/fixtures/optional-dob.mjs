@@ -171,6 +171,11 @@ mountProviderWorkspace(document.querySelector("#provider"), {
     },
     recorder: async () => {
       fixture.recorderCalls++;
+      if (platform === "ios" && new URL(window.location.href).searchParams.has("fail-first-setup")) {
+        const failed = fixture.recorderCalls === 1;
+        fixture.emit({ state: failed ? "error" : "ready", statusCode: failed ? "capture_preparation_failed" : "capture_ready",
+          native: { phase: failed ? "failed" : "ready", busy: false } });
+      }
       if (new URL(window.location.href).searchParams.has("gate-recorder")) await recorderGate;
       if (new URL(window.location.href).searchParams.has("gate-ready")) fixture.emit({ state: "preparing",
         statusCode: "capture_preparing", desktop: { ...snapshot.desktop, phase: "preparing" } });
