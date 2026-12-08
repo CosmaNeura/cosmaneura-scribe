@@ -1,14 +1,13 @@
 import type { AudioPreflightSnapshot, ProviderAudioPreflight } from "../../capture/src/provider/audio-preflight";
 import { NativeScreenAccessRequired, type NativeMeetingWindow } from "./native-provider-presentation.js";
 import type { NativeMicrophoneInputService } from "./native-microphone-inputs.js";
-import { readMeetingWindows, recommendedCallWindow, sameCallWindow, type MeetingWindowChoice } from "./meeting-window-choice.js";
+import { readMeetingWindows, sameCallWindow, type MeetingWindowChoice } from "./meeting-window-choice.js";
 
 /** One main-owned input catalogue, shared by advisory preparation and the
  * authorized recorder. Window identities and microphone UIDs stay in main. */
 export class DesktopAudioPreflight {
   private choices: MeetingWindowChoice[] = [];
   private selected: string | null = null;
-  private explicitSelection = false;
   private mode: "microphone" | "meeting" = "microphone";
   private windowState: "ready" | "permission_required" | "unavailable" = "unavailable";
   private active: ProviderAudioPreflight | null = null;
@@ -32,7 +31,7 @@ export class DesktopAudioPreflight {
     const unsubscribe = this.inputs.subscribe(publish);
     const close = (): Promise<void> => {
       closed = true; lifetime.abort(); unsubscribe(); listeners.clear(); signal.removeEventListener("abort", aborted);
-      if (this.active === port) { this.selected = null; this.explicitSelection = false; }
+      if (this.active === port) this.selected = null;
       return closing ??= (async () => { await this.inputs.close(); await accessWork?.catch(() => undefined);
         if (this.active === port) this.active = null; })()
         .catch(error => { closing = null; throw error; });
@@ -44,13 +43,11 @@ export class DesktopAudioPreflight {
       try {
         const values = await readMeetingWindows(this.listWindows, operationSignal); current();
         this.choices = values.map(value => ({ id: this.choices.find(row => sameCallWindow(row.value, value))?.id ?? crypto.randomUUID(), value }));
-        if (!this.explicitSelection || !this.choices.some(row => row.id === this.selected)) {
-          this.explicitSelection = false; this.selected = recommendedCallWindow(this.choices)?.id ?? null;
-        }
+        if (!this.choices.some(row => row.id === this.selected)) this.selected = null;
         this.choices = this.choices.map(row => Object.freeze({ ...row,
-          ...(row.id === this.selected ? { selection: this.explicitSelection ? "explicit" as const : "recommended" as const } : {}) }));
+          ...(row.id === this.selected ? { selection: "explicit" as const } : {}) }));
         this.windowState = "ready";
-      } catch (error) { if (!closed && !signal.aborted && this.active === port) { this.choices = []; this.selected = null; this.explicitSelection = false; this.windowState = error instanceof NativeScreenAccessRequired ? "permission_required" : "unavailable"; } throw error; }
+      } catch (error) { if (!closed && !signal.aborted && this.active === port) { this.choices = []; this.selected = null; this.windowState = error instanceof NativeScreenAccessRequired ? "permission_required" : "unavailable"; } throw error; }
       finally { refreshing = false; publish(); }
     };
     const mutate = async (operation: () => Promise<void>): Promise<void> => {
@@ -74,10 +71,10 @@ export class DesktopAudioPreflight {
       selectMicrophone: id => mutate(() => this.inputs.selectMicrophone(id)),
       requestRecordingAccess: requestAccess,
       selectDesktopAudio: mode => mutate(async () => { if (mode !== "microphone" && mode !== "meeting") throw unavailable();
-        this.mode = mode; if (mode === "microphone") { this.selected = null; this.explicitSelection = false; } publish(); if (mode === "meeting") await refresh(); }),
+        this.mode = mode; if (mode === "microphone") this.selected = null; publish(); if (mode === "meeting") await refresh(); }),
       refreshMeetingWindows: () => mutate(refresh),
       selectMeetingWindow: id => mutate(() => { if (this.mode !== "meeting" || !this.choices.some(row => row.id === id)) throw unavailable();
-        this.selected = id; this.explicitSelection = true;
+        this.selected = id;
         this.choices = this.choices.map(row => Object.freeze({ id: row.id, value: row.value,
           ...(row.id === id ? { selection: "explicit" as const } : {}) }));
         publish(); return Promise.resolve(); }), close };

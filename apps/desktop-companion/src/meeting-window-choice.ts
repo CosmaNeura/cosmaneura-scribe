@@ -1,34 +1,18 @@
 import { CAPTURE_OPERATION_TIMEOUT_MS } from "./config.js";
 import type { NativeMeetingWindow } from "./native-provider-presentation.js";
 
-/** Main-only provenance; neither native identities nor this field cross IPC. */
+/** Main-only provenance; neither native identities nor this field cross IPC.
+ * Only a provider's deliberate choice selects a call. Any page can set a
+ * Chrome window title, so no title is evidence of a Meet or Zoom call. */
 export interface MeetingWindowChoice {
   readonly id: string;
   readonly value: NativeMeetingWindow;
-  readonly selection?: "explicit" | "recommended";
+  readonly selection?: "explicit";
 }
 
 export function sameCallWindow(a: NativeMeetingWindow, b: NativeMeetingWindow): boolean {
   return a.application === b.application && a.processID === b.processID
     && a.windowID === b.windowID && a.title === b.title;
-}
-
-/** Recognize only the visible native window title, never background tabs or
- * URLs. Chrome Meet uses a canonical code and ASCII/en/em dash separator;
- * the native prefix and optional Google Chrome suffix are the only adornments.
- * Zoom's home/settings windows are deliberately not recommendations. */
-export function isRecognizedCallWindow(value: NativeMeetingWindow): boolean {
-  if (value.application === "com.google.Chrome") {
-    const title = value.title.replace(/^Chrome — /u, "").replace(/ [-–—] Google Chrome$/u, "");
-    return /^Meet [-–—] [a-z]{3}-[a-z]{4}-[a-z]{3}$/iu.test(title);
-  }
-  return value.application === "us.zoom.xos"
-    && /^(?:Zoom Meeting|Zoom Webinar)$/u.test(value.title.replace(/^Zoom — /u, ""));
-}
-
-export function recommendedCallWindow(choices: readonly MeetingWindowChoice[]): MeetingWindowChoice | null {
-  const calls = choices.filter(row => isRecognizedCallWindow(row.value));
-  return calls.length === 1 ? calls[0]! : null;
 }
 
 /** Metadata only. The native implementation has the same deadline; keep it at

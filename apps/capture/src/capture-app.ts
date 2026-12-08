@@ -139,8 +139,8 @@ export class CaptureApp extends LitElement {
       if (desktopAudio === "meeting") {
         if (!meetingWindowId || !binding.controller.selectMeetingWindow
           || !this.#snapshot.desktop?.meetingWindows?.windows.some(row => row.id === meetingWindowId)) return;
-        // Start confirms the current choice; only a provider's Change action
-        // turns an automatic recommendation into an explicit window selection.
+        // Forward only the provider's own preparation choice; main never
+        // selects a call itself, so an unchosen call cannot reach Start.
         if (this.#snapshot.desktop.meetingWindows?.selectedId !== meetingWindowId) await binding.controller.selectMeetingWindow(meetingWindowId);
       }
       const emptyPreparedVisit = (): boolean => {
