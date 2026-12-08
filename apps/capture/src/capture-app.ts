@@ -631,6 +631,7 @@ export class CaptureApp extends LitElement {
               : this.#snapshot.statusCode === "capture_start_failed" ? this.#snapshot.desktop
                 ? "Recording did not start. Check the selected audio source, then try again."
                 : "Recording could not start. Check your microphone and connection, then retry Resume."
+              : this.#canRetryMicrophoneSetup() ? "Microphone setup could not finish. Retry setup on this visit. Saved work is retained."
               : this.#snapshot.statusCode === "capture_preparation_failed" ? "Recording preparation could not finish. Reopen this encounter to retry. Saved work is retained."
               : this.#snapshot.statusCode === "capture_setup_expired" ? this.#isExpiredEmptyStart()
                 ? html`<strong>Recording has not started</strong><span class="recording-state-detail">Start recording when you’re ready. Your visit is still here.</span>`
@@ -840,6 +841,8 @@ export class CaptureApp extends LitElement {
                   || this.#meetingWindowRequired()}
                 @click=${this.#resume}>${this.#isCancelledEmptyStart() || this.#isExpiredEmptyStart()
                     ? "Start recording" : "Resume recording"}</button>` : ""}
+              ${this.#canRetryMicrophoneSetup() ? html`<button class="primary" data-workspace-action="refresh-visit"
+                ?disabled=${this.#busy || this.#stopping || this.#snapshot.native?.busy}>Retry microphone setup</button>` : ""}
               ${this.#isExpiredEmptyStart() ? html`<button class="secondary" data-testid="empty-setup-encounters"
                 data-workspace-action="encounters" ?disabled=${this.#busy || this.#stopping}>Your encounters</button>` : ""}
               <button
@@ -964,6 +967,11 @@ export class CaptureApp extends LitElement {
       this.requestUpdate();
       finishTiming(this.#providerClosed ? "cancelled" : outcome);
     }
+  }
+
+  #canRetryMicrophoneSetup(): boolean {
+    return this.#provider?.captureMode === "native_microphone" && this.#snapshot.native?.phase === "failed"
+      && this.#snapshot.statusCode === "capture_preparation_failed";
   }
 
   #canStop(): boolean {

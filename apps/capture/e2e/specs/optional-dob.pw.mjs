@@ -361,3 +361,24 @@ test("non-native local provider consent still starts its counted recorder", asyn
   await expect.poll(() => page.evaluate(() => window.dobLab.starts)).toBe(1);
   expect(await page.evaluate(() => window.dobLab.admissions)).toBe(1);
 });
+
+test("iPhone retries failed microphone setup on the same visit without recording automatically", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/e2e/fixtures/optional-dob.html?platform=ios&recents&fail-first-setup");
+  await openFreshFixtureVisit(page);
+  await confirmAndStart(page);
+  const retry = page.getByRole("button", { name: "Retry microphone setup" });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  const record = page.getByRole("button", { name: "Start recording", exact: true });
+  await expect(record).toBeEnabled();
+  const { openedRefs, admissions, starts, closes, recorderCalls } = await page.evaluate(() => {
+    const { openedRefs, admissions, starts, closes, recorderCalls } = window.dobLab;
+    return { openedRefs, admissions, starts, closes, recorderCalls };
+  });
+  expect(openedRefs).toHaveLength(2);
+  expect(openedRefs[1]).toBe(openedRefs[0]);
+  expect([admissions, starts, closes, recorderCalls]).toEqual([1, 0, 1, 2]);
+  await record.click();
+  await expect.poll(() => page.evaluate(() => window.dobLab.starts)).toBe(1);
+});
