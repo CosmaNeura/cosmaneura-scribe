@@ -33,12 +33,22 @@ class StoreBridgePlacementTests(unittest.TestCase):
                         "uploadOrigins": ["https://synthblob01.blob.core.windows.net"]}) + "\n"
         )
         auth_info.write_bytes(plistlib.dumps({"CosmasNativeAuth": {"enabled": True}}))
+        (resources / "host-build.json").write_text(json.dumps({"proposed_electron_version": "44.9.1"}))
+        self.framework_info = self.application / "Contents/Frameworks/Electron Framework.framework/Resources/Info.plist"
+        self.framework_info.parent.mkdir(parents=True)
+        self.framework_info.write_bytes(plistlib.dumps({"CFBundleVersion": "44.9.1"}))
         self.source = self.root / "unsigned-bridge"
         self.payload = b"synthetic unsigned bridge bytes; never executed\n"
         self.source.write_bytes(self.payload)
         self.source.chmod(0o600)
         self.target = self.macos / "ScribeStorePipeBridge"
         self.old = self.application / "Contents/Resources/app/native/ScribeStorePipeBridge"
+
+    def test_build_133_runtime_mismatch_is_rejected_before_placement(self):
+        self.framework_info.write_bytes(plistlib.dumps({"CFBundleVersion": "44.4.3"}))
+        with self.assertRaisesRegex(ValueError, "framework version"):
+            XPC.place_store_bridge(self.application, self.source)
+        self.assertFalse(self.target.exists())
 
     def test_actual_placement_returns_fixed_declaration_matching_bytes_and_mode(self):
         declaration = XPC.place_store_bridge(self.application, self.source)

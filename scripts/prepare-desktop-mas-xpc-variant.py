@@ -22,7 +22,24 @@ BRIDGE = PARENT + ".bridge"
 GROUP = TEAM + "." + PARENT
 AUTH = HELPER_BASE + ".store.auth"
 BRIDGE_BUNDLE_PATH = "Contents/MacOS/ScribeStorePipeBridge"
-RUNTIME_SHA256 = "7e37fa13b746341f88dc37c188a1a56c515b06dd54eaf48a86ec16a3a0b678c6"
+# Electron release SHASUMS256.txt for electron-v<version>-mas-arm64.zip.
+RUNTIME_VERSION = "44.9.1"
+RUNTIME_SHA256 = "f215eb8dd9debe085ae7c85b3a33713106860940626d7da70fdb46311571f283"
+
+
+def check_store_runtime(application: Path) -> None:
+    resources = application / "Contents/Resources/app"
+    framework = application / "Contents/Frameworks/Electron Framework.framework"
+    host_version = json.loads((resources / "host-build.json").read_bytes()).get(
+        "proposed_electron_version"
+    )
+    version_file = framework / "Resources/Info.plist"
+    if not version_file.resolve(strict=True).is_relative_to(framework):
+        raise ValueError("Store Electron framework metadata outside framework")
+    runtime_version = plistlib.loads(version_file.read_bytes()).get("CFBundleVersion")
+    if host_version != RUNTIME_VERSION or runtime_version != host_version:
+        raise ValueError("Store Electron framework version does not match the host")
+
 
 
 def place_store_bridge(application: Path, source: Path) -> dict[str, str]:
@@ -54,6 +71,7 @@ def place_store_bridge(application: Path, source: Path) -> dict[str, str]:
         or (application / "Contents/Resources/app/native/ScribeStorePipeBridge").is_symlink()
     ):
         raise ValueError("Store bridge placement requires a canonical unsigned app")
+    check_store_runtime(application)
     # Refuse disabled-auth review candidates for Store bridge placement. Default
     # assemblers stamp enabled:false; App Store packages must enable sign-in.
     require_store_application_auth_enabled(application)
@@ -155,6 +173,8 @@ def prepare(output: Path, clerk_source: Path) -> None:
     original = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(original)
     # Source copies only. The older dormant target is unchanged and remains nil.
+    if original.ELECTRON_VERSION != RUNTIME_VERSION:
+        raise ValueError("Store archive pin does not match requested Electron version")
     original.prepare(output, clerk_source)
     # Electron's MAS Mach namespace is Team ID + parent bundle ID. Select the
     # isolated Store group without granting the direct app's legacy group.
