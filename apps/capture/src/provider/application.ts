@@ -32,8 +32,11 @@ export interface ProviderApplicationHost {
   readonly recordingOpen?: (listener: () => void) => Promise<PluginListenerHandle>;
   /** Cosmas DELETE /v1/me/account client; shows Delete account when present. */
   readonly accountSelfDelete?: AccountSelfDeleteClient;
-  /** Optional SecureQueue.clearAll / desktop SQLite wipe after account delete. */
-  readonly purgeLocalClinicalData?: () => Promise<void>;
+  /** Optional SecureQueue.clearAll / desktop SQLite wipe after account delete.
+   * Receives the account id bound when the server confirmed deletion, if the host exposes one. */
+  readonly purgeLocalClinicalData?: (accountId?: string) => Promise<void>;
+  /** Signed-in clinical account id; required for hosts that keep visit-flow IndexedDB databases. */
+  readonly clinicalAccountId?: () => Promise<string>;
   /** Returns the current authorized provider workflow, never credentials. */
   connect(signal: AbortSignal): Promise<{ readonly workspace: ProviderWorkspaceHost; dispose(): Promise<void> }>;
 }
@@ -441,6 +444,16 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       const revision = state.revision, client = host.accountSelfDelete;
       notice = ""; closeDeletionDialog?.();
       let pendingNotice: "deleted" | "session_expired" | "gone" = "deleted";
+      // Bound once when the server confirms deletion; null means it could not be bound.
+      let deletedAccountId: string | null | undefined;
+      const bindDeletedAccount = async (): Promise<void> => {
+        if (!host.clinicalAccountId) return;
+        deletedAccountId = null;
+        try {
+          const id = await host.clinicalAccountId();
+          if (isUuid(id)) deletedAccountId = id.toLowerCase();
+        } catch { /* purge refuses without a bound account */ }
+      };
       const recordingActive = (): boolean => workflow.dataset.providerRecordingActive === "true"
         && workflow.dataset.providerUploadPending !== "true";
       closeDeletionDialog = mountAccountSelfDeleteDialog(document.body, {
@@ -450,7 +463,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
             accountDeleteInFlight = true;
             try {
               const result = await client.deleteAccount(request, signal);
-              if (result.outcome === "deleted") pendingNotice = "deleted";
+              if (result.outcome === "deleted") { pendingNotice = "deleted"; await bindDeletedAccount(); }
               else if (result.outcome === "unauthorized") pendingNotice = "session_expired";
               else if (result.outcome === "gone") pendingNotice = "gone";
               else accountDeleteInFlight = false;
@@ -461,9 +474,17 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         sameAccountSession: () =>
           accountDeleteInFlight || (state?.phase === "ready" && state.revision === revision),
         closeWorkspace: close,
-        purgeLocalClinicalData: () => purgeLocalClinicalWithFlowDatabases(
-          async () => { await host.purgeLocalClinicalData?.(); },
-        ),
+        purgeLocalClinicalData: async () => {
+          if (!host.clinicalAccountId) {
+            await host.purgeLocalClinicalData?.();
+            return;
+          }
+          const accountId = deletedAccountId;
+          if (!accountId) throw new Error("clinical_account_unavailable");
+          await purgeLocalClinicalWithFlowDatabases(
+            async () => { await host.purgeLocalClinicalData?.(accountId); }, undefined, accountId,
+          );
+        },
         clearLocalCredentials: async () => {
           clearCachedProviderPreferences();
           logoutPending = true; accessClosed = true; invalidate();
