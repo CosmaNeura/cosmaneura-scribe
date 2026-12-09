@@ -81,15 +81,31 @@ html:has(.provider-workspace) { min-width:320px; }
 .provider-unsaved-dialog::backdrop,.provider-audio-dialog::backdrop { background:#10282066; }
 .provider-unsaved-dialog h2 { margin-top:0; }
 .provider-unsaved-dialog button { display:block; width:100%; margin-top:12px; }
-.provider-patient-match-dialog { position:fixed; inset:auto; top:calc(var(--patient-match-top,0px) + var(--patient-match-height,100dvh) / 2); left:calc(var(--patient-match-left,0px) + var(--patient-match-width,100vw) / 2); transform:translate(-50%,-50%); margin:0; width:min(480px,calc(var(--patient-match-width,100vw) - 32px)); max-height:calc(var(--patient-match-height,100dvh) - 32px); overscroll-behavior:contain; }
+.provider-patient-match-dialog { position:fixed; inset:auto; top:calc(var(--patient-match-top,0px) + var(--patient-match-height,100dvh) / 2); left:calc(var(--patient-match-left,0px) + var(--patient-match-width,100vw) / 2); transform:translate(-50%,-50%); margin:0; width:min(480px,calc(var(--patient-match-width,100vw) - 32px)); max-height:calc(var(--patient-match-height,100dvh) - 32px); overscroll-behavior:contain; padding:12px; overflow:auto; }
+.provider-patient-match-dialog[open] { display:flex; flex-direction:column; gap:4px; overflow:hidden; }
 .provider-patient-match-dialog :is(form,label,input) { min-width:0; max-width:100%; }
 .provider-patient-match-dialog input[type=date] { display:block; min-inline-size:0; }
-.provider-patient-match-dialog form { display:grid; gap:12px; margin:0 0 16px; }
-.provider-patient-match-dialog form button { margin-top:4px; }
-.provider-patient-match-dialog > button { margin-top:16px; }
-.provider-patient-match-dialog [data-match-results] { display:grid; gap:12px; margin:8px 0 4px; }
-.provider-match-result { display:grid; gap:6px; justify-items:start; text-align:left; padding:14px 16px; margin:0; min-height:56px; border:1px solid var(--scribe-border); border-radius:12px; background:white; }
-.provider-match-result strong,.provider-match-result span { display:block; overflow-wrap:anywhere; }
+.provider-match-search { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.provider-match-search h2 { margin:0; font-size:1.35rem; }
+.provider-match-search p { margin:4px 0 8px; font-size:16px; }
+.provider-match-search details:not([open]) { border-bottom:1px solid var(--scribe-border); }
+.provider-match-search form { display:grid; gap:6px; }
+.provider-match-search form label { margin:0; font-size:16px; }
+.provider-match-search form button { margin-top:2px; min-height:44px; }
+.provider-patient-match-dialog [data-match-results-help],.provider-patient-match-dialog [data-match-status] { margin:0; flex:none; font-size:15px; }
+.provider-patient-match-dialog [data-match-results-help] { color:var(--scribe-muted); }
+.provider-patient-match-dialog [data-match-status]:empty,.provider-patient-match-dialog [data-match-results]:empty { display:none; }
+/* Shrink the list before the search panel, reserving space for a full match card. */
+.provider-patient-match-dialog [data-match-results]:not(:empty) { display:grid; align-content:start; grid-auto-rows:max-content; gap:8px; padding:2px; flex:0 999 auto; min-height:clamp(6rem,calc(var(--match-card-height, 0px) + 4px),calc(var(--patient-match-height, 100dvh) * 0.45)); overflow:auto; overscroll-behavior:contain; }
+.provider-match-actions { display:flex; align-items:stretch; gap:8px; flex:none; border-top:1px solid var(--scribe-border); }
+.provider-match-actions button { flex:1 1 auto; width:auto; margin:0; min-height:44px; font-size:16px; }
+.provider-match-actions [data-match-close] { flex:none; }
+.provider-patient-match-dialog .provider-match-result { display:grid; justify-items:start; gap:0; font-size:16px; line-height:1.35; text-align:left; padding:8px 12px; margin:0; border:1px solid var(--scribe-border); border-radius:12px; background:white; }
+.provider-match-result strong,.provider-match-result span { overflow-wrap:anywhere; }
+.provider-match-result span:last-child { margin-top:4px; text-decoration:underline; }
+.provider-writing-note { margin:0 0 8px; font-size:1.15rem; color:var(--scribe-heading); }
+.provider-note-wait-time { margin:0 0 16px; color:var(--scribe-muted); }
+.provider-note-options { margin-top:16px; }
 .provider-workspace cosmaneura-capture .shell { padding:0; font:inherit; }
 .provider-workspace cosmaneura-capture main { padding:0; gap:16px; }
 .provider-workspace cosmaneura-capture .eyebrow { display:none; }

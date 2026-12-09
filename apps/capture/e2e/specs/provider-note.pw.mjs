@@ -1,4 +1,4 @@
-/* global document, innerWidth */
+/* global document, window, innerWidth */
 import { expect, test } from "@playwright/test";
 import { installNoteServer } from "../support/note-server.mjs";
 
@@ -154,9 +154,12 @@ for (const width of [1280, 390]) {
     await page.getByRole("button", { name: "Write visit note", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Recording saved", exact: true })).toBeVisible();
     await expect(page.getByText("Writing your visit note…", { exact: true })).toBeVisible();
-    await expect(page.locator("[data-note-readiness]")).toContainText("Your draft will appear here automatically when it is ready.");
+    await expect(page.locator("[data-note-readiness]")).toContainText("It’s fine to leave");
+    await expect(page.locator("[data-note-readiness]")).toContainText("Note ready");
+    await expect(page.getByRole("button", { name: "Check for note", exact: true })).toBeVisible();
+    await expect(page.locator(".provider-note-options [data-workspace-action='check-note']")).toHaveCount(0);
     await page.clock.fastForward(96_000);
-    await expect(page.locator("[data-note-wait-time]")).toContainText("Checking automatically");
+    await expect(page.locator("[data-note-wait-time]")).toHaveText("Still preparing your note…");
     server.releaseDraft();
     await page.clock.runFor(4_000);
     await expect(page.getByRole("textbox", { name: "Plan", exact: true })).toHaveValue(server.original.fields.Plan);
@@ -165,6 +168,46 @@ for (const width of [1280, 390]) {
     server.assertHealthy();
   });
 }
+
+test("leaving the waiting screen still shows Note ready in Today's patients when the draft arrives", async ({ context, page, baseURL }) => {
+  await context.addInitScript(() => {
+    globalThis.__noteLabMediaCalls = 0;
+    for (const method of ["getUserMedia", "getDisplayMedia"]) {
+      Object.defineProperty(navigator.mediaDevices, method, { value: () => {
+        globalThis.__noteLabMediaCalls += 1; throw new Error("No media in waiting leave rehearsal");
+      } });
+    }
+  });
+  await page.clock.install({ time: new Date() });
+  const server = await installNoteServer(context, { origin: baseURL, draftPending: true,
+    clockNow: () => page.evaluate(() => new Date().toISOString()) });
+  await page.goto("/e2e/fixtures/provider-note.html");
+  await page.locator(`[data-workspace-action="open"][data-appointment="${server.scope.appointmentRef}"]`).click();
+  await page.getByRole("button", { name: "Review draft note", exact: true }).click();
+  await page.getByRole("button", { name: "Write visit note", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Recording saved", exact: true })).toBeVisible();
+  const checkNote = page.getByRole("button", { name: "Check for note", exact: true });
+  await expect(checkNote).toBeVisible();
+  await expect(page.locator(".provider-note-options [data-workspace-action='check-note']")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to today’s patients", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Today's patients", exact: true })).toBeVisible();
+  const row = page.locator(`[data-visit-ref="${server.scope.appointmentRef}"]`);
+  await expect(row.getByText("Note ready", { exact: true })).toHaveCount(0);
+  server.releaseDraft();
+  await page.evaluate(ref => {
+    window.noteLab.catalog = window.noteLab.catalog.map(entry => entry.appointmentRef === ref
+      ? { ...entry, status: "draft_ready" } : entry);
+  }, server.scope.appointmentRef);
+  const before = await page.evaluate(() => window.noteLab.listCalls);
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => page.evaluate(() => window.noteLab.listCalls)).toBeGreaterThan(before);
+  await expect(row.getByText("Note ready", { exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Open note", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.__noteLabMediaCalls)).toBe(0);
+  await expect(page.getByRole("heading", { name: "Today's patients", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.noteLab.dashboardNoteRefs)).toEqual([]);
+  server.assertHealthy();
+});
 
 // The visible cached status is only a route into a fresh authorized open. A
 // retained DOM action cannot restore a ref removed or superseded by the catalog.

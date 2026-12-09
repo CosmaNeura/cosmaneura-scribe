@@ -230,6 +230,22 @@ it("retains the original five-minute budget across wall-clock changes and aborts
   await vi.advanceTimersByTimeAsync(2999); expect(f.polls[2]!.signal.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1); expect(f.polls[2]!.signal.aborted).toBe(true);
   expect(f.content.querySelector("[data-note-wait-time]")!.textContent).toBe("Automatic checking paused.");
+  expect(f.content.innerHTML).toContain('data-workspace-action="check-note"');
+  expect(f.content.innerHTML).not.toMatch(/provider-note-options[\s\S]*data-workspace-action="check-note"/u);
   await settle(f.polls, 2, true); await vi.advanceTimersByTimeAsync(30_000);
   expect(f.content.innerHTML).toContain("Recording saved"); expect(f.polls).toHaveLength(4);
+});
+
+it("shows leave-friendly waiting copy with Check for note on the main screen", async () => {
+  const f = await waiting();
+  expect(f.content.innerHTML).toContain("Still preparing your note…");
+  expect(f.content.querySelector('[data-workspace-action="check-note"]')).not.toBeNull();
+  expect(f.content.querySelector(".provider-note-options [data-workspace-action='check-note']")).toBeNull();
+  await settle(f.polls);
+  await vi.waitFor(() => expect(f.content.querySelector("[data-note-readiness]")!.textContent).toContain("It’s fine to leave"));
+  expect(f.content.querySelector("[data-note-readiness]")!.textContent).toContain("Note ready");
+  expect(f.content.querySelector("[data-note-wait-time]")!.textContent).toBe("Still preparing your note…");
+  expect(f.content.querySelector("[data-note-wait-time]")!.textContent).not.toMatch(/\d+s/u);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(f.content.querySelector("[data-note-wait-time]")!.textContent).toBe("Still preparing your note…");
 });
