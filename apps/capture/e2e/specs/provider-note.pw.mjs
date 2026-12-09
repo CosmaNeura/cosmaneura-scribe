@@ -1,4 +1,4 @@
-/* global document, innerWidth */
+/* global document, window, innerWidth */
 import { expect, test } from "@playwright/test";
 import { installNoteServer } from "../support/note-server.mjs";
 
