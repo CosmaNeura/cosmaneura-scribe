@@ -21,6 +21,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       };
       const openNote = async target => {
         await target.getByRole("button", { name: /^(Continue to note|Review draft note)$/u }).click();
+        // Visit details stay closed by default; open the identifier fields explicitly.
         await target.locator("[data-note-section-group] > summary").click();
         await target.locator('[data-note-section="0"] > summary').click();
         await expect(target.getByRole("textbox", { name: "Patient", exact: true })).toBeVisible();
@@ -45,12 +46,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await page.getByRole("button", { name: "Save and review", exact: true }).click();
         if (loseSaveResponse) {
           await expect(page.locator("[data-note-save-state]")).toHaveText("Draft save not confirmed");
-          await expect(page.getByRole("heading", { name: "Saved for review", exact: true })).toHaveCount(0);
+          await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toHaveCount(0);
           expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([]);
         } else {
-          await expect(page.getByRole("heading", { name: "Saved for review", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
           expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([]);
-          await page.getByRole("button", { name: "Open the dashboard", exact: true }).click();
+          await page.getByRole("button", { name: "Open the dashboard to review this note", exact: true }).click();
           expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([server.current().note_ref]);
         }
       });
@@ -79,9 +80,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(await relaunched.evaluate(() => globalThis.noteLab.openRefs)).toEqual([server.scope.appointmentRef, server.scope.appointmentRef]);
       });
       await relaunched.getByRole("button", { name: "Save and review", exact: true }).click();
-      await expect(relaunched.getByRole("heading", { name: "Saved for review", exact: true })).toBeVisible();
+      await expect(relaunched.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
       expect(await relaunched.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([]);
-      await relaunched.getByRole("button", { name: "Open the dashboard", exact: true }).click();
+      await relaunched.getByRole("button", { name: "Open the dashboard to review this note", exact: true }).click();
       expect(await relaunched.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([server.current().note_ref]);
       expect(server.calls.filter(call => call === "save")).toHaveLength(1);
       expect(server.calls.filter(call => call === "resolve")).toHaveLength(0);
@@ -94,6 +95,44 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     });
   }
 }
+
+test("Next patient returns to today's patients without a second save, resolve, or final call", async ({ context, page, baseURL }) => {
+  await context.addInitScript(() => {
+    globalThis.__noteLabMediaCalls = 0;
+    for (const method of ["getUserMedia", "getDisplayMedia"]) {
+      Object.defineProperty(navigator.mediaDevices, method, { value: () => {
+        globalThis.__noteLabMediaCalls += 1; throw new Error("No media in next-patient rehearsal");
+      } });
+    }
+  });
+  const server = await installNoteServer(context, { origin: baseURL });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/e2e/fixtures/provider-note.html?dashboard-review");
+  await page.locator(`[data-workspace-action="open"][data-appointment="${server.scope.appointmentRef}"]`).click();
+  await page.getByRole("button", { name: "Review draft note", exact: true }).click();
+  const plan = page.getByRole("textbox", { name: "Plan", exact: true });
+  await expect(plan).toBeVisible();
+  const edited = "Synthetic next-patient plan retained after save.";
+  await plan.fill(edited);
+  await expect(page.locator("[data-note-save-state]")).toHaveText(/^Draft saved at /u);
+  expect(server.calls.filter(call => call === "save")).toHaveLength(1);
+  await page.getByRole("button", { name: "Save and review", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
+  expect(server.calls.filter(call => call === "save")).toHaveLength(1);
+  await page.getByRole("button", { name: "Next patient", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Today's patients", exact: true })).toBeVisible();
+  expect(server.calls.filter(call => call === "save")).toHaveLength(1);
+  expect(server.calls.filter(call => call === "resolve")).toHaveLength(0);
+  expect(server.calls.filter(call => call === "final")).toHaveLength(0);
+  expect(server.current().review_required).toBe(true);
+  expect(server.current().fields.Plan).toBe(edited);
+  const savedRow = page.locator(`[data-visit-ref="${server.scope.appointmentRef}"]`);
+  await expect(savedRow.getByText("Note ready", { exact: true })).toBeVisible();
+  await savedRow.getByRole("button", { name: "Open note", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Plan", exact: true })).toHaveValue(edited);
+  expect(await page.evaluate(() => globalThis.__noteLabMediaCalls)).toBe(0);
+  server.assertHealthy();
+});
 
 for (const width of [1280, 390]) {
   test(`draft completing after 96 seconds appears without refresh at ${width}px`, async ({ context, page, baseURL }) => {

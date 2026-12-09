@@ -7,7 +7,9 @@ export function noteSectionGroups(keys: readonly string[]): { main: string[]; ad
   const { clinical, details } = orderedNoteFields(keys);
   const soap = clinical.filter(key => /^(?:subjective|hpi|history of present illness|objective|exam|physical exam|examination|assessment|plan)$/iu
     .test(key.trim().replace(/^[SOAP]\s*[-–—:]\s*/iu, "")));
-  const main = (soap.length ? soap : clinical).slice(0, 4);
+  // Full-note default: every SOAP section stays expanded. Non-SOAP templates still
+  // open a short clinical lead-in and leave the rest under Additional.
+  const main = soap.length ? soap : clinical.slice(0, 4);
   return { main, additional: clinical.filter(key => !main.includes(key)), details };
 }
 

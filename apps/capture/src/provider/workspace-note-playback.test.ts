@@ -90,16 +90,20 @@ async function mount(capability = true, privateRead?: ProviderEncounterSetup["re
   return { root, content, view, options, player, playPassage, recorder, abort, dispose, click, request, journal, draft, openInCore };
 }
 
-it("shows an acknowledged saved note before a separate explicit dashboard action", async () => {
+it("shows Note saved with Next patient primary and a secondary dashboard review action", async () => {
   const f = await mount(); await f.click("finish-note");
-  expect(f.content.innerHTML).toContain("Saved for review");
-  expect(f.content.innerHTML).toContain("you may need to sign in");
+  expect(f.content.innerHTML).toContain("Note saved");
+  expect(f.content.innerHTML).toContain("Your note stays on the dashboard");
+  expect(f.content.innerHTML).toContain(">Next patient<");
+  expect(f.content.innerHTML).toContain("Open the dashboard to review this note");
+  expect(f.content.innerHTML).not.toContain("you may need to sign in");
+  expect(f.content.innerHTML).not.toContain("Saved for review");
   expect(f.openInCore).not.toHaveBeenCalled();
   expect(f.request.mock.calls.some(([, body]) => body.action === "save")).toBe(false);
   f.openInCore.mockRejectedValueOnce(Error("Synthetic browser open unavailable"));
   await f.click("core");
   expect(f.openInCore).toHaveBeenCalledExactlyOnceWith(f.draft.note_ref);
-  expect(f.content.innerHTML).toContain("Saved for review");
+  expect(f.content.innerHTML).toContain("Note saved");
   expect(f.recorder).not.toHaveBeenCalled();
   expect((await f.journal.load()).progress?.pendingSave).toBeNull();
 });
@@ -118,14 +122,14 @@ it.each(["acknowledged", "failed", "revoked"] as const)("waits for the actual %s
     body = value; return new Promise<Response>(resolve => { settle = resolve; });
   });
   const finish = f.click("finish-note"); await vi.waitFor(() => expect(body?.action).toBe("save"));
-  expect(f.content.innerHTML).not.toContain("Saved for review"); expect(f.openInCore).not.toHaveBeenCalled();
+  expect(f.content.innerHTML).not.toContain("Note saved"); expect(f.openInCore).not.toHaveBeenCalled();
   const receipt = { ...f.draft, note_ref: f.draft.note_ref.slice(0, -1) + "1", fields: { Plan: editor.value },
     note_sha256: await sha256(JSON.stringify([["Plan", editor.value]])) };
   if (outcome === "revoked") f.abort.abort();
   settle(outcome === "failed" ? new Response(null, { status: 503 }) : Response.json({ ...body,
     contract_version: "1", checked_at: new Date().toISOString(), action: "save", receipt }));
   await finish;
-  expect(f.content.innerHTML.includes("Saved for review")).toBe(outcome === "acknowledged");
+  expect(f.content.innerHTML.includes("Note saved")).toBe(outcome === "acknowledged");
   expect(f.openInCore).not.toHaveBeenCalled(); expect(f.recorder).not.toHaveBeenCalled();
   expect((await f.journal.load()).progress?.pendingSave === null).toBe(outcome === "acknowledged");
 });
@@ -136,11 +140,11 @@ it.each(["acknowledged", "failed"] as const)("keeps the private-reminder %s flus
   const read = vi.fn<NonNullable<ProviderEncounterSetup["readPrivateNote"]>>(() => new Promise((yes, no) => { resolve = yes; reject = no; }));
   const f = await mount(true, read), finish = f.click("finish-note");
   await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
-  expect(f.content.innerHTML).not.toContain("Saved for review"); expect(f.openInCore).not.toHaveBeenCalled();
+  expect(f.content.innerHTML).not.toContain("Note saved"); expect(f.openInCore).not.toHaveBeenCalled();
   if (outcome === "failed") reject(Error("Synthetic private reminder unavailable"));
   else resolve({ text: "", version: 0, updatedAt: null });
   await finish;
-  expect(f.content.innerHTML.includes("Saved for review")).toBe(outcome === "acknowledged");
+  expect(f.content.innerHTML.includes("Note saved")).toBe(outcome === "acknowledged");
   expect(f.openInCore).not.toHaveBeenCalled();
 });
 
