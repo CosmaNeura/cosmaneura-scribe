@@ -5,13 +5,25 @@ import { DurableDesktopRecordStore } from "./durable-record-store.js";
 export interface DesktopClinicalScope { readonly recoveryScope: string; readonly workspaceId: string; }
 export interface DesktopClinicalDirectoryScopes { readonly records: DesktopClinicalScope; readonly creation: DesktopClinicalScope; }
 export type ClinicalPurgeMarkerState = "prepared" | "sent" | "confirmed";
-export interface DesktopClinicalPurgePlan { readonly recoveryScope: string; readonly recordsWorkspaceIds: readonly string[]; readonly creationWorkspaceId: string; readonly state: ClinicalPurgeMarkerState; }
+export interface DesktopClinicalPurgePlan {
+  readonly recoveryScope: string; readonly recordsWorkspaceIds: readonly string[]; readonly creationWorkspaceId: string;
+  readonly state: ClinicalPurgeMarkerState;
+  /** accountIdentitySHA256 whose scribe-cancellation-v1 journal is removed; absent means none is touched. */
+  readonly cancellationAccount?: string;
+}
 export const CLINICAL_PURGE_PENDING_PREFIX = "clinical-purge-pending-v1.";
 export const CLINICAL_WORKSPACE_INDEX_NAME = "clinical-workspace-index-v1.json";
+export const SCRIBE_CANCELLATION_DIRECTORY_NAME = "scribe-cancellation-v1";
+const ACCOUNT = /^[0-9a-f]{64}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const unavailable = (): Error => new Error("desktop_clinical_scope_unavailable");
 const scopeUuid = (v: unknown): string | null => typeof v === "string" && UUID.test(v) ? v.toLowerCase() : null;
+const scopeAccount = (v: unknown): string | null => typeof v === "string" && ACCOUNT.test(v) ? v : null;
 const scopeDigest = (r: string) => createHash("sha256").update(r.toLowerCase()).digest("hex").slice(0, 32);
+export function scribeCancellationRecoveryScope(account: string): string {
+  const digest = createHash("sha256").update(`${SCRIBE_CANCELLATION_DIRECTORY_NAME}:${account}`).digest("hex");
+  return `${digest.slice(0,8)}-${digest.slice(8,12)}-5${digest.slice(13,16)}-8${digest.slice(17,20)}-${digest.slice(20,32)}`;
+}
 type WipeFn = (dir: string, plan: DesktopClinicalPurgePlan) => void;
 export function resolveDesktopClinicalDirectoryScopes(i: {
   readonly recoveryScope: unknown; readonly recordsWorkspaceId: unknown; readonly creationWorkspaceId: unknown;
@@ -45,11 +57,16 @@ export function listedDesktopClinicalWorkspaces(userDataDirectory: string, recov
   } catch { return []; }
 }
 
-export function planDesktopClinicalPurge(recoveryScope: string, creationWorkspaceId: string, knownWorkspaceIds: readonly string[] = []): DesktopClinicalPurgePlan {
-  const scope = scopeUuid(recoveryScope), creation = scopeUuid(creationWorkspaceId);
+export function planDesktopClinicalPurge(
+  recoveryScope: string, creationWorkspaceId: string, knownWorkspaceIds: readonly string[] = [], cancellationAccount?: string | null,
+): DesktopClinicalPurgePlan {
+  const scope = scopeUuid(recoveryScope), creation = scopeUuid(creationWorkspaceId), account = scopeAccount(cancellationAccount);
   if (!scope || !creation) throw unavailable();
   const recordsWorkspaceIds = new Set<string>([creation, ...knownWorkspaceIds.map(scopeUuid).filter((id): id is string => !!id)]);
-  return { recoveryScope: scope, creationWorkspaceId: creation, recordsWorkspaceIds: [...recordsWorkspaceIds], state: "prepared" };
+  return {
+    recoveryScope: scope, creationWorkspaceId: creation, recordsWorkspaceIds: [...recordsWorkspaceIds], state: "prepared",
+    ...(account ? { cancellationAccount: account } : {}),
+  };
 }
 
 export function wipeDesktopClinicalDirectories(userDataDirectory: string, scopes: DesktopClinicalDirectoryScopes): void {
@@ -64,7 +81,10 @@ export function wipeDesktopClinicalPurgePlan(userDataDirectory: string, plan: De
       recoveryScope: plan.recoveryScope, recordsWorkspaceId, creationWorkspaceId: plan.creationWorkspaceId,
     }));
   }
-  DurableDesktopRecordStore.wipeDirectory(join(userDataDirectory, "scribe-cancellation-v1"));
+  const account = scopeAccount(plan.cancellationAccount), creation = scopeUuid(plan.creationWorkspaceId);
+  if (!account || !creation) return;
+  DurableDesktopRecordStore.wipeAccount(join(userDataDirectory, SCRIBE_CANCELLATION_DIRECTORY_NAME),
+    scribeCancellationRecoveryScope(account), creation);
 }
 
 export function purgePendingPath(userDataDirectory: string, recoveryScope: string): string {
@@ -76,7 +96,8 @@ function writeMarker(userDataDirectory: string, plan: DesktopClinicalPurgePlan, 
   const path = purgePendingPath(userDataDirectory, plan.recoveryScope), tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify({
     state: plan.state, recoveryScope: plan.recoveryScope, creationWorkspaceId: plan.creationWorkspaceId,
-    recordsWorkspaceIds: plan.recordsWorkspaceIds, ...(reason ? { reason } : {}),
+    recordsWorkspaceIds: plan.recordsWorkspaceIds,
+    ...(plan.cancellationAccount ? { cancellationAccount: plan.cancellationAccount } : {}), ...(reason ? { reason } : {}),
   }), { encoding: "utf8", mode: 0o600 });
   renameSync(tmp, path);
 }
@@ -101,7 +122,10 @@ function readOneMarker(path: string): DesktopClinicalPurgePlan | null {
     if (recordsWorkspaceIds.length !== raw.recordsWorkspaceIds.length) return null;
     const recoveryScope = scopeUuid(raw.recoveryScope), creationWorkspaceId = scopeUuid(raw.creationWorkspaceId);
     if (!recoveryScope || !creationWorkspaceId) return null;
-    return { recoveryScope, creationWorkspaceId, recordsWorkspaceIds, state };
+    if (raw.cancellationAccount === undefined) return { recoveryScope, creationWorkspaceId, recordsWorkspaceIds, state };
+    const cancellationAccount = scopeAccount(raw.cancellationAccount);
+    if (!cancellationAccount) return null;
+    return { recoveryScope, creationWorkspaceId, recordsWorkspaceIds, state, cancellationAccount };
   } catch { return null; }
 }
 
@@ -190,12 +214,13 @@ export function createDesktopClinicalPurgeHost(options: {
     retryPendingPurge: () => retryClinicalPurgePending(userDataDirectory, ro),
     resolvePreparedPurge: o => resolvePreparedClinicalPurge(userDataDirectory, o),
     prepareClinicalPurge: async () => {
-      let rs = recoveryScope?.() ?? null;
+      let rs = recoveryScope?.() ?? null, account: string | null = null;
       const known = new Set<string>();
       if (loadCatalog) {
         try {
           const catalog = await loadCatalog(), fromCatalog = scopeUuid(catalog.recoveryScope);
           if (fromCatalog) rs = fromCatalog;
+          account = scopeAccount(catalog.accountIdentitySHA256);
           if (Array.isArray(catalog.encounters)) {
             for (const row of catalog.encounters) {
               if (!row || typeof row !== "object" || !("workspaceId" in row)) continue;
@@ -224,7 +249,7 @@ export function createDesktopClinicalPurgeHost(options: {
           }
         };
       }
-      const plan = planDesktopClinicalPurge(rs, creationWorkspaceId, [...known]);
+      const plan = planDesktopClinicalPurge(rs, creationWorkspaceId, [...known], account);
       writeClinicalPurgePending(userDataDirectory, plan); current = plan;
       return () => {
         try {
