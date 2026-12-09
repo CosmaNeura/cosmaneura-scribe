@@ -84,6 +84,12 @@ html:has(.provider-workspace) { min-width:320px; }
 .provider-patient-match-dialog { position:fixed; inset:auto; top:calc(var(--patient-match-top,0px) + var(--patient-match-height,100dvh) / 2); left:calc(var(--patient-match-left,0px) + var(--patient-match-width,100vw) / 2); transform:translate(-50%,-50%); margin:0; width:min(480px,calc(var(--patient-match-width,100vw) - 32px)); max-height:calc(var(--patient-match-height,100dvh) - 32px); overscroll-behavior:contain; }
 .provider-patient-match-dialog :is(form,label,input) { min-width:0; max-width:100%; }
 .provider-patient-match-dialog input[type=date] { display:block; min-inline-size:0; }
+.provider-patient-match-dialog form { display:grid; gap:12px; margin:0 0 16px; }
+.provider-patient-match-dialog form button { margin-top:4px; }
+.provider-patient-match-dialog > button { margin-top:16px; }
+.provider-patient-match-dialog [data-match-results] { display:grid; gap:12px; margin:8px 0 4px; }
+.provider-match-result { display:grid; gap:6px; justify-items:start; text-align:left; padding:14px 16px; margin:0; min-height:56px; border:1px solid var(--scribe-border); border-radius:12px; background:white; }
+.provider-match-result strong,.provider-match-result span { display:block; overflow-wrap:anywhere; }
 .provider-workspace cosmaneura-capture .shell { padding:0; font:inherit; }
 .provider-workspace cosmaneura-capture main { padding:0; gap:16px; }
 .provider-workspace cosmaneura-capture .eyebrow { display:none; }
@@ -217,7 +223,10 @@ html:has(.provider-note) { min-width:320px; }
 .provider-workspace cosmaneura-capture .shell>header[hidden],.provider-workspace cosmaneura-capture main>h1[hidden] { display:none; }
 .provider-completion { max-width:620px; margin:auto; text-align:center; padding:40px 24px; }
 .provider-completion-check { font-size:48px; color:var(--scribe-green); }
+.provider-completion p { color:var(--scribe-muted); }
 .provider-completion button { display:block; width:100%; margin:16px 0; }
+.provider-completion .provider-primary { margin-top:24px; }
+.provider-completion .provider-text-link { margin-top:8px; }
 
 .provider-application .provider-account { display:none; }
 .provider-preparation .provider-start-help { margin:0; }

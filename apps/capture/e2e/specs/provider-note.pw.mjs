@@ -21,8 +21,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       };
       const openNote = async target => {
         await target.getByRole("button", { name: /^(Continue to note|Review draft note)$/u }).click();
-        await target.locator("[data-note-section-group] > summary").click();
-        await target.locator('[data-note-section="0"] > summary').click();
+        // SOAP + Visit details open by default; do not toggle summaries closed.
         await expect(target.getByRole("textbox", { name: "Patient", exact: true })).toBeVisible();
       };
       await test.step("note_open", async () => { await openVisit(page); await openNote(page); });
@@ -45,12 +44,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await page.getByRole("button", { name: "Save and review", exact: true }).click();
         if (loseSaveResponse) {
           await expect(page.locator("[data-note-save-state]")).toHaveText("Draft save not confirmed");
-          await expect(page.getByRole("heading", { name: "Saved for review", exact: true })).toHaveCount(0);
+          await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toHaveCount(0);
           expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([]);
         } else {
-          await expect(page.getByRole("heading", { name: "Saved for review", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
           expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([]);
-          await page.getByRole("button", { name: "Open the dashboard", exact: true }).click();
+          await page.getByRole("button", { name: "Open the dashboard to review this note", exact: true }).click();
           expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([server.current().note_ref]);
         }
       });
@@ -79,9 +78,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(await relaunched.evaluate(() => globalThis.noteLab.openRefs)).toEqual([server.scope.appointmentRef, server.scope.appointmentRef]);
       });
       await relaunched.getByRole("button", { name: "Save and review", exact: true }).click();
-      await expect(relaunched.getByRole("heading", { name: "Saved for review", exact: true })).toBeVisible();
+      await expect(relaunched.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
       expect(await relaunched.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([]);
-      await relaunched.getByRole("button", { name: "Open the dashboard", exact: true }).click();
+      await relaunched.getByRole("button", { name: "Open the dashboard to review this note", exact: true }).click();
       expect(await relaunched.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([server.current().note_ref]);
       expect(server.calls.filter(call => call === "save")).toHaveLength(1);
       expect(server.calls.filter(call => call === "resolve")).toHaveLength(0);

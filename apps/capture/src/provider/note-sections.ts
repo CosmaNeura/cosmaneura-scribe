@@ -7,7 +7,9 @@ export function noteSectionGroups(keys: readonly string[]): { main: string[]; ad
   const { clinical, details } = orderedNoteFields(keys);
   const soap = clinical.filter(key => /^(?:subjective|hpi|history of present illness|objective|exam|physical exam|examination|assessment|plan)$/iu
     .test(key.trim().replace(/^[SOAP]\s*[-–—:]\s*/iu, "")));
-  const main = (soap.length ? soap : clinical).slice(0, 4);
+  // Full-note default: every SOAP section stays expanded. Non-SOAP templates still
+  // open a short clinical lead-in and leave the rest under Additional.
+  const main = soap.length ? soap : clinical.slice(0, 4);
   return { main, additional: clinical.filter(key => !main.includes(key)), details };
 }
 
@@ -19,16 +21,17 @@ export function noteSections(draft: CoreDraft): string {
       <summary id="note-section-${index}">${title}</summary>
       <label><span class="provider-note-field-label">${title}</span><textarea data-note-field name="note-${index}" aria-labelledby="note-section-${index}" rows="2">${escapeText(draft.fields?.[key] ?? "")}</textarea></label></details>`;
   };
-  const group = (label: string, fields: string[]): string => fields.length ?
-    `<details class="provider-note-section-group" data-note-section-group><summary>${label} (${fields.length})</summary>
+  const group = (label: string, fields: string[], open = false): string => fields.length ?
+    `<details class="provider-note-section-group" data-note-section-group${open ? " open" : ""}><summary>${label} (${fields.length})</summary>
       <p class="provider-note-section-index">${fields.map(key => escapeText(noteFieldLabel(key))).join(" · ")}</p>
-      ${fields.map(key => field(key)).join("")}</details>` : "";
+      ${fields.map(key => field(key, open)).join("")}</details>` : "";
+  const openByDefault = new Set([...groups.main, ...groups.details]);
   return `<details class="provider-note-section-picker"><summary>Choose expanded sections (${keys.length})</summary>
     <p>Collapse sections to shorten this view. All text stays in your note and is saved.</p>
-    <div class="provider-note-section-choices">${keys.map((key, index) => `<label><input type="checkbox" data-note-section-choice="${index}"${groups.main.includes(key) ? " checked" : ""}>${escapeText(noteFieldLabel(key))}</label>`).join("")}</div>
+    <div class="provider-note-section-choices">${keys.map((key, index) => `<label><input type="checkbox" data-note-section-choice="${index}"${openByDefault.has(key) ? " checked" : ""}>${escapeText(noteFieldLabel(key))}</label>`).join("")}</div>
     <div class="provider-note-section-buttons"><button type="button" data-note-sections="expand">Expand all</button><button type="button" data-note-sections="collapse">Collapse all</button></div></details>
     ${groups.main.map(key => field(key, true)).join("")}
-    ${group("Additional note sections", groups.additional)}${group("Visit details", groups.details)}`;
+    ${group("Additional note sections", groups.additional)}${group("Visit details", groups.details, true)}`;
 }
 
 /** Never unmount, disable or serialize an editor when changing its disclosure. */

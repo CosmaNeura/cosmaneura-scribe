@@ -87,11 +87,11 @@ for (const { viewport, title, largeText = false, safeArea = false } of cases) {
     await expect(save).toBeInViewport({ ratio: 1 });
     expect(await save.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe("none");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Saved for review", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
     expect(server.calls.filter(action => action === "save")).toHaveLength(1);
     expect(server.current().fields).toEqual({ ...fields, Subjective: edited });
     expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([]);
-    await page.getByRole("button", { name: "Open the dashboard", exact: true }).click();
+    await page.getByRole("button", { name: "Open the dashboard to review this note", exact: true }).click();
     expect(await page.evaluate(() => globalThis.noteLab.dashboardNoteRefs)).toEqual([server.current().note_ref]);
     expect(await page.evaluate(() => globalThis.__noteLabMediaCalls)).toBe(0);
     server.assertHealthy();

@@ -81,7 +81,7 @@ for (const completed of [false, true]) {
     await expect(plan).toBeVisible();
     if (completed) {
       await page.getByRole("button", { name: "Save and review", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Saved for review", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
       // Save and review no longer opens the dashboard; that stays an explicit action.
       expect(await page.evaluate(() => window.noteLab.dashboardOpens)).toBe(0);
     }

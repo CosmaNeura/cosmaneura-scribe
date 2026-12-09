@@ -26,7 +26,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 402, height: 874 }
     await page.locator(`[data-workspace-action="open"][data-appointment="${server.scope.appointmentRef}"]`).click();
     await page.getByRole("button", { name: "Review draft note", exact: true }).click();
     const areas = page.locator("textarea[data-note-field]");
-    await expect(areas).toHaveCount(11); await expect(page.locator("textarea[data-note-field]:visible")).toHaveCount(4);
+    await expect(areas).toHaveCount(11); await expect(page.locator("textarea[data-note-field]:visible")).toHaveCount(7);
     await expect(page.getByText("Additional note sections (4)", { exact: true })).toBeVisible();
     await expect(page.getByText("Visit details (3)", { exact: true })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Note tools" })).toHaveCount(1);
@@ -60,7 +60,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 402, height: 874 }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath("expanded-note.png"), fullPage: true });
     await page.getByRole("button", { name: "Save and review", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Saved for review", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Note saved", exact: true })).toBeVisible();
     expect(server.calls.filter(action => action === "save")).toHaveLength(1);
     expect(server.current().fields).toEqual({ ...fields, "Custom <heading>": edited });
     expect(server.current().field_order).toEqual(Object.keys(fields));
