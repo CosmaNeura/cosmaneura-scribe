@@ -12,11 +12,21 @@ const candidates = [
   {patientRef:'patient_01j00000000000000000000001',name:'Synthetic walk-in',dateOfBirth:'1980-01-02'},
   {patientRef:'patient_01j00000000000000000000002',name:'Synthetic walk-in',dateOfBirth:'1985-03-04'},
 ];
+const moreResults = new URLSearchParams(window.location.search).has('long-list');
+if (moreResults) {
+  for (let index = 3; index <= 12; index++) {
+    candidates.push({
+      ...candidates[0],
+      patientRef: ref.slice(0, -2) + String(index).padStart(2, '0'),
+      name: 'Synthetic candidate ' + index,
+    });
+  }
+}
 document.querySelector('#open').onclick = () => mountPatientMatch(document.querySelector('#match'),{
   encounter,signal:new AbortController().signal,local:()=>pending,retain:async value=>{pending=value;},
   updated:identity=>{lab.updated.push(identity);encounter.identity=identity;},
   setup:{
-    patientCandidates:async (_encounter,query,dateOfBirth)=>{lab.searches.push({query,dateOfBirth});return {patients:candidates,moreResults:false,identity:encounter.identity};},
+    patientCandidates:async (_encounter,query,dateOfBirth)=>{lab.searches.push({query,dateOfBirth});return {patients:candidates,moreResults,identity:encounter.identity};},
     matchPatient:async (_encounter,selection,expectedVersion,key)=>{
       lab.requests.push({selection,expectedVersion,key});
       if(lab.failNext){lab.failNext=false;throw Error('Synthetic response loss');}

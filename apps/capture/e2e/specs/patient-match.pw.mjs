@@ -58,80 +58,65 @@ test('opening on a narrow phone focuses the heading and keeps the native date fi
   expect(await page.evaluate(()=>window.matchLab.requests)).toHaveLength(0);
 });
 
-async function fillLongSyntheticResults(page) {
-  await page.evaluate(() => {
-    const help = document.querySelector('[data-match-results-help]');
-    const results = document.querySelector('[data-match-results]');
-    if (!results) throw new Error('match results missing');
-    if (help) {
-      help.hidden = false;
-      help.textContent = 'Choose only after checking the patient’s details.';
-    }
-    const names = [
-      'Synthetic Alpha', 'Synthetic Bravo', 'Synthetic Charlie', 'Synthetic Delta',
-      'Synthetic Echo', 'Synthetic Foxtrot', 'Synthetic Golf', 'Synthetic Hotel',
-      'Synthetic India', 'Synthetic Juliet', 'Synthetic Kilo', 'Synthetic Lima',
-    ];
-    results.innerHTML = names.map((name, index) => (
-      `<button class="provider-match-result" data-match-patient="patient_01j00000000000000000000${String(index + 10).padStart(3, '0')}">`
-      + `<strong>${name}</strong>`
-      + `<span>DOB 198${index % 10}-0${(index % 9) + 1}-1${index % 9}</span>`
-      + '<span>Match this patient</span></button>'
-    )).join('');
-  });
+async function openLongList(page, viewport) {
+  await page.setViewportSize(viewport);
+  await page.goto('/e2e/fixtures/patient-match.html?long-list');
+  await page.getByRole('button', { name: 'Match patient later', exact: true }).click();
+  await expect(page.locator('.provider-match-result')).toHaveCount(12);
 }
 
-for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
-  test(`long match results keep first card and escape actions on screen without scrolling at ${viewport.width}x${viewport.height}`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await page.getByRole('button',{name:'Match later',exact:true}).click();
-    await page.getByRole('button',{name:'Match patient later',exact:true}).click();
-    await fillLongSyntheticResults(page);
-    const dialog = page.getByRole('dialog');
-    expect(await dialog.evaluate(node => node.scrollTop)).toBe(0);
-    const firstCard = page.locator('.provider-match-result').first();
-    const matchAction = firstCard.getByText('Match this patient', { exact: true });
-    const keep = page.getByRole('button',{name:'Keep this as a new patient',exact:true});
-    const later = page.getByRole('button',{name:'Match later',exact:true});
-    await expect(firstCard).toBeInViewport({ ratio: 1 });
-    await expect(matchAction).toBeInViewport({ ratio: 1 });
-    await expect(keep).toBeInViewport({ ratio: 1 });
-    await expect(later).toBeInViewport({ ratio: 1 });
-    expect(await dialog.evaluate(node => node.scrollTop)).toBe(0);
+async function expectPinnedActions(page) {
+  const actions = ['Keep this as a new patient', 'Match later'];
+  for (const name of actions) {
+    const button = page.getByRole('button', { name, exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(await button.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })).toBe(true);
+  }
+  expect(await page.getByRole('dialog').evaluate(node => node.scrollTop)).toBe(0);
+}
+
+for (const viewport of [
+  { width: 390, height: 844 }, { width: 1440, height: 900 },
+  { width: 390, height: 600 }, { width: 320, height: 568 }, { width: 844, height: 390 }, { width: 568, height: 320 },
+]) {
+  test(`patient choices and pinned actions at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await openLongList(page, viewport);
+    const list = page.locator('[data-match-results]');
+    const cards = list.getByRole('button');
+    expect(await list.evaluate(node => node.scrollTop)).toBe(0);
+    await expect(cards.first()).toBeInViewport({ ratio: 1 });
+    await expect(cards.first().getByText('Match this patient')).toBeInViewport({ ratio: 1 });
+    await expectPinnedActions(page);
+    const footer = page.locator('.provider-match-actions');
+    const initialFooter = await footer.boundingBox();
+    const helper = page.getByText('Choose only after checking the patient’s details.', { exact: true });
+    await expect(helper).toBeInViewport({ ratio: 1 });
+    await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    expect(await list.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+    await expect(cards.last()).toBeInViewport({ ratio: 1 });
+    expect(await footer.boundingBox()).toEqual(initialFooter);
+    await expect(helper).toBeInViewport({ ratio: 1 });
+    await expectPinnedActions(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    expect(await page.evaluate(()=>window.matchLab.requests)).toHaveLength(0);
+    expect(await page.evaluate(() => window.matchLab.requests)).toHaveLength(0);
   });
 }
 
-async function scrollFullyIntoView(locator) {
-  await locator.evaluate(node => node.scrollIntoView({ block: 'center', inline: 'nearest' }));
-}
-
-for (const viewport of [{ width: 390, height: 600 }, { width: 320, height: 568 }]) {
-  test(`long match results stay reachable by dialog scroll at ${viewport.width}x${viewport.height}`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await page.getByRole('button',{name:'Match later',exact:true}).click();
-    await page.getByRole('button',{name:'Match patient later',exact:true}).click();
-    await fillLongSyntheticResults(page);
-    const firstCard = page.locator('.provider-match-result').first();
-    const matchAction = firstCard.getByText('Match this patient', { exact: true });
-    const keep = page.getByRole('button',{name:'Keep this as a new patient',exact:true});
-    const later = page.getByRole('button',{name:'Match later',exact:true});
-    await scrollFullyIntoView(firstCard);
-    await expect(firstCard).toBeInViewport({ ratio: 1 });
-    await scrollFullyIntoView(matchAction);
-    await expect(matchAction).toBeInViewport({ ratio: 1 });
-    await scrollFullyIntoView(keep);
-    await expect(keep).toBeInViewport({ ratio: 1 });
-    await scrollFullyIntoView(later);
-    await expect(later).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    expect(await page.evaluate(()=>window.matchLab.requests)).toHaveLength(0);
-  });
-}
+test('short phone search can be expanded and submitted with the actions pinned', async ({ page }) => {
+  await openLongList(page, { width: 320, height: 568 });
+  await page.getByText('Search by name or date of birth', { exact: true }).click();
+  await page.getByLabel('Patient name or identifying details').fill('Synthetic');
+  await page.getByRole('button', { name: 'Find patient' }).click();
+  expect(await page.evaluate(() => window.matchLab.searches.at(-1).query)).toBe('Synthetic');
+  await expectPinnedActions(page);
+  await expect(page.locator('.provider-match-result').first()).toBeInViewport({ ratio: 1 });
+});
 
 test('a keyboard-sized visual viewport keeps confirmation reachable without changing the request',async({page})=>{
-  await page.getByRole('button',{name:'Match later',exact:true}).click();
+  await page.goto('/e2e/fixtures/patient-match.html?long-list');
   await page.setViewportSize({width:402,height:874});
   // Desktop browsers do not open a software keyboard. Project its independently
   // sized visual viewport while keeping the full layout viewport, as iOS does.
@@ -152,7 +137,12 @@ test('a keyboard-sized visual viewport keeps confirmation reachable without chan
   expect(box.y).toBeGreaterThanOrEqual(64);
   expect(box.y+box.height).toBeLessThanOrEqual(392);
   const confirm=page.getByRole('button',{name:'Keep this as a new patient',exact:true});
-  await confirm.scrollIntoViewIfNeeded();
+  const cards=page.locator('.provider-match-result');
+  await expect(cards.first()).toBeInViewport({ratio:1});
+  await expectPinnedActions(page);
+  await page.locator('[data-match-results]').evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  await expect(cards.last()).toBeInViewport({ratio:1});
+  await expectPinnedActions(page);
   const action=await confirm.boundingBox();
   expect(action.y).toBeGreaterThanOrEqual(box.y);
   expect(action.y+action.height).toBeLessThanOrEqual(box.y+box.height);

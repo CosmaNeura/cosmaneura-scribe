@@ -204,6 +204,8 @@ test("leaving the waiting screen still shows Note ready in Today's patients when
   await expect(row.getByText("Note ready", { exact: true })).toBeVisible();
   await expect(row.getByRole("button", { name: "Open note", exact: true })).toBeVisible();
   expect(await page.evaluate(() => globalThis.__noteLabMediaCalls)).toBe(0);
+  await expect(page.getByRole("heading", { name: "Today's patients", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.noteLab.dashboardNoteRefs)).toEqual([]);
   server.assertHealthy();
 });
 
