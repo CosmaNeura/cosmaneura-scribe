@@ -12,6 +12,35 @@ const fields = {
   "Coding, attestation, signature": "No attestation inferred.",
 };
 
+test("every SOAP-family section stays visible by default when a template exceeds the old four-section cap", async ({ context, page, baseURL }) => {
+  // Plan-only regression: HPI + Exam push SOAP past the former .slice(0, 4) cap.
+  const soapFields = {
+    "S - SUBJECTIVE": "Synthetic history. No symptoms are inferred.",
+    HPI: "Synthetic present illness retained for layout only.",
+    "O - OBJECTIVE": "No examination was performed.",
+    Exam: "Synthetic exam heading retained for layout only.",
+    "A - ASSESSMENT": "No diagnosis supplied.",
+    "P - PLAN": "No treatment prescribed.",
+    Patient: "Invented patient — no real patient.",
+    MRN: "Synthetic MRN retained.",
+  };
+  const server = await installNoteServer(context, { origin: baseURL, fields: soapFields });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/e2e/fixtures/provider-note.html?dashboard-review");
+  await page.locator(`[data-workspace-action="open"][data-appointment="${server.scope.appointmentRef}"]`).click();
+  await page.getByRole("button", { name: "Review draft note", exact: true }).click();
+  await expect(page.locator("textarea[data-note-field]")).toHaveCount(8);
+  await expect(page.locator("textarea[data-note-field]:visible")).toHaveCount(6);
+  for (const name of ["S - SUBJECTIVE", "HPI", "O - OBJECTIVE", "Exam", "A - ASSESSMENT", "P - PLAN"]) {
+    await expect(page.getByRole("textbox", { name, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole("textbox", { name: "Patient", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "MRN", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Visit details (2)", { exact: true })).toBeVisible();
+  expect(server.calls.filter(action => action === "save" || action === "resolve")).toEqual([]);
+  server.assertHealthy();
+});
+
 for (const viewport of [{ width: 320, height: 640 }, { width: 402, height: 874 }, { width: 1280, height: 800 }]) {
   test(`compact sections preserve every edit and save at ${viewport.width}px`, async ({ context, page, baseURL }, testInfo) => {
     await context.addInitScript(() => {
@@ -26,7 +55,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 402, height: 874 }
     await page.locator(`[data-workspace-action="open"][data-appointment="${server.scope.appointmentRef}"]`).click();
     await page.getByRole("button", { name: "Review draft note", exact: true }).click();
     const areas = page.locator("textarea[data-note-field]");
-    await expect(areas).toHaveCount(11); await expect(page.locator("textarea[data-note-field]:visible")).toHaveCount(7);
+    await expect(areas).toHaveCount(11); await expect(page.locator("textarea[data-note-field]:visible")).toHaveCount(4);
     await expect(page.getByText("Additional note sections (4)", { exact: true })).toBeVisible();
     await expect(page.getByText("Visit details (3)", { exact: true })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Note tools" })).toHaveCount(1);

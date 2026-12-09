@@ -18,10 +18,32 @@ it("opens up to four custom clinical sections when a template is not SOAP", () =
 });
 
 it("keeps every SOAP section in the default-open main group without truncating", () => {
-  const keys = ["S - SUBJECTIVE", "O - OBJECTIVE", "A - ASSESSMENT", "P - PLAN", "HPI", "Exam"];
-  expect(noteSectionGroups(keys).main).toEqual([
-    "S - SUBJECTIVE", "HPI", "O - OBJECTIVE", "Exam", "A - ASSESSMENT", "P - PLAN",
-  ]);
+  // Plan-only regression: >4 SOAP-family sections (HPI + Exam) used to hit the
+  // old .slice(0, 4) cap and hide Assessment/Plan under Additional.
+  const keys = ["S - SUBJECTIVE", "O - OBJECTIVE", "A - ASSESSMENT", "P - PLAN", "HPI", "Exam", "Patient", "MRN"];
+  const soap = ["S - SUBJECTIVE", "HPI", "O - OBJECTIVE", "Exam", "A - ASSESSMENT", "P - PLAN"];
+  const groups = noteSectionGroups(keys);
+  expect(groups.main).toEqual(soap);
+  expect(groups.details).toEqual(["Patient", "MRN"]);
+  expect(groups.additional).toEqual([]);
+  expect(soap.slice(0, 4)).not.toContain("P - PLAN");
+  expect(soap.slice(0, 4)).not.toContain("A - ASSESSMENT");
+  const fields = Object.fromEntries(keys.map(key => [key, `Synthetic ${key}`]));
+  const html = noteSections({ field_order: keys, fields } as unknown as CoreDraft);
+  expect(html.match(/data-note-section="\d+" open/gu)).toHaveLength(6);
+  expect(html).not.toContain("data-note-section-group open");
+  expect(html).toContain("Visit details (2)");
+  for (const key of soap) {
+    const index = keys.indexOf(key);
+    expect(html).toContain(`data-note-section="${index}" open`);
+    expect(html).toContain(`data-note-section-choice="${index}" checked`);
+  }
+  for (const key of ["Patient", "MRN"]) {
+    const index = keys.indexOf(key);
+    expect(html).toContain(`data-note-section="${index}"`);
+    expect(html).not.toContain(`data-note-section="${index}" open`);
+    expect(html).not.toContain(`data-note-section-choice="${index}" checked`);
+  }
 });
 
 it("retains all 100 fields, original indices, ordered save hash and existing lineage when most sections are collapsed", () => {
@@ -33,9 +55,9 @@ it("retains all 100 fields, original indices, ordered save hash and existing lin
     fields, field_order: keys } as unknown as CoreDraft;
   const before = JSON.stringify(draft), html = noteSections(draft);
   expect(html.match(/<textarea data-note-field/gu)).toHaveLength(100);
-  // SOAP (4) plus Visit details (1) open by default; Additional stays collapsed.
-  expect(html.match(/data-note-section="\d+" open/gu)).toHaveLength(5);
-  expect(html).toContain('data-note-section-group open');
+  // SOAP main sections open by default; Visit details and Additional stay collapsed.
+  expect(html.match(/data-note-section="\d+" open/gu)).toHaveLength(4);
+  expect(html).not.toContain("data-note-section-group open");
   expect(html).toContain("Additional note sections (95)"); expect(html).toContain("Visit details (1)");
   expect(html).toContain("Custom section 94"); expect(html).toContain("All text stays in your note and is saved.");
   for (const [index, key] of keys.entries()) expect(html).toContain(`name="note-${index}" aria-labelledby="note-section-${index}" rows="2">${fields[key]}`);

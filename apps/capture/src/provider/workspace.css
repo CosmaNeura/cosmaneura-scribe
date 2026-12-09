@@ -223,7 +223,7 @@ html:has(.provider-note) { min-width:320px; }
 .provider-workspace cosmaneura-capture .shell>header[hidden],.provider-workspace cosmaneura-capture main>h1[hidden] { display:none; }
 .provider-completion { max-width:620px; margin:auto; text-align:center; padding:40px 24px; }
 .provider-completion-check { font-size:48px; color:var(--scribe-green); }
-.provider-completion p { color:var(--scribe-muted); }
+.provider-completion p:not(.provider-completion-check) { color:var(--scribe-muted); }
 .provider-completion button { display:block; width:100%; margin:16px 0; }
 .provider-completion .provider-primary { margin-top:24px; }
 .provider-completion .provider-text-link { margin-top:8px; }
