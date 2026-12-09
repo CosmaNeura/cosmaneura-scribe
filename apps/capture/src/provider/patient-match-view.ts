@@ -23,6 +23,7 @@ export function mountPatientMatch(container: HTMLElement, options: {
     <div class="provider-match-actions">${invalidPending ? '<button data-match-correct>Correct patient details</button>' : pending ? '<button data-match-retry>Try again</button>' : newPatientButton}
     <button class="provider-text-link" data-match-close>Match later</button></div></dialog>`;
   const dialog = container.querySelector<HTMLDialogElement>("dialog")!, status = container.querySelector<HTMLElement>("[data-match-status]")!;
+  const searchPanel = dialog.querySelector<HTMLElement>(".provider-match-search")!;
   const closeButton = dialog.querySelector<HTMLButtonElement>("[data-match-close]")!;
   const form = container.querySelector<HTMLFormElement>("form")!, results = container.querySelector<HTMLElement>("[data-match-results]")!;
   const resultsHelp = container.querySelector<HTMLElement>("[data-match-results-help]")!;
@@ -41,11 +42,25 @@ export function mountPatientMatch(container: HTMLElement, options: {
   const viewport = container.ownerDocument.defaultView?.visualViewport;
   if (viewport && viewport.height <= 700 && !pending) filters.open = false;
   const fitViewport = (): void => {
-    if (!viewport) return;
-    dialog.style.setProperty("--patient-match-width", `${viewport.width}px`);
-    dialog.style.setProperty("--patient-match-height", `${viewport.height}px`);
-    dialog.style.setProperty("--patient-match-left", `${viewport.offsetLeft}px`);
-    dialog.style.setProperty("--patient-match-top", `${viewport.offsetTop}px`);
+    if (viewport) {
+      dialog.style.setProperty("--patient-match-width", `${viewport.width}px`);
+      dialog.style.setProperty("--patient-match-height", `${viewport.height}px`);
+      dialog.style.setProperty("--patient-match-left", `${viewport.offsetLeft}px`);
+      dialog.style.setProperty("--patient-match-top", `${viewport.offsetTop}px`);
+    }
+    const firstCard = results.querySelector<HTMLElement>(".provider-match-result");
+    const cardHeight = firstCard ? Math.ceil(firstCard.getBoundingClientRect().height) : 0;
+    results.style.setProperty("--match-card-height", `${cardHeight}px`);
+
+    // Only scroll the search panel. Scrolling the dialog can displace its footer.
+    const field = dialog.ownerDocument.activeElement;
+    if (field instanceof HTMLInputElement && form.contains(field)) {
+      const input = field.getBoundingClientRect();
+      const panel = searchPanel.getBoundingClientRect();
+      if (input.top < panel.top || input.bottom > panel.bottom) {
+        searchPanel.scrollTop += (input.top + input.bottom - panel.top - panel.bottom) / 2;
+      }
+    }
   };
   const releaseViewport = (): void => {
     viewport?.removeEventListener("resize", fitViewport);
@@ -106,6 +121,7 @@ export function mountPatientMatch(container: HTMLElement, options: {
         results.innerHTML = '<p>No matching records found. You can keep this as a new patient.</p>';
       }
       status.textContent = value.moreResults ? "Enter more details to narrow these results." : "";
+      fitViewport();
     } catch { if (active()) status.textContent = "We couldn’t find patients. Try again or match later."; }
     finally { if (active()) disabled(false); }
   };

@@ -81,8 +81,8 @@ html:has(.provider-workspace) { min-width:320px; }
 .provider-unsaved-dialog::backdrop,.provider-audio-dialog::backdrop { background:#10282066; }
 .provider-unsaved-dialog h2 { margin-top:0; }
 .provider-unsaved-dialog button { display:block; width:100%; margin-top:12px; }
-.provider-patient-match-dialog { position:fixed; inset:auto; top:calc(var(--patient-match-top,0px) + var(--patient-match-height,100dvh) / 2); left:calc(var(--patient-match-left,0px) + var(--patient-match-width,100vw) / 2); transform:translate(-50%,-50%); margin:0; width:min(480px,calc(var(--patient-match-width,100vw) - 32px)); max-height:calc(var(--patient-match-height,100dvh) - 32px); overscroll-behavior:contain; padding:16px; overflow:auto; }
-.provider-patient-match-dialog[open] { display:flex; flex-direction:column; gap:8px; overflow:hidden; }
+.provider-patient-match-dialog { position:fixed; inset:auto; top:calc(var(--patient-match-top,0px) + var(--patient-match-height,100dvh) / 2); left:calc(var(--patient-match-left,0px) + var(--patient-match-width,100vw) / 2); transform:translate(-50%,-50%); margin:0; width:min(480px,calc(var(--patient-match-width,100vw) - 32px)); max-height:calc(var(--patient-match-height,100dvh) - 32px); overscroll-behavior:contain; padding:12px; overflow:auto; }
+.provider-patient-match-dialog[open] { display:flex; flex-direction:column; gap:4px; overflow:hidden; }
 .provider-patient-match-dialog :is(form,label,input) { min-width:0; max-width:100%; }
 .provider-patient-match-dialog input[type=date] { display:block; min-inline-size:0; }
 .provider-match-search { min-height:0; overflow:auto; overscroll-behavior:contain; }
@@ -96,7 +96,7 @@ html:has(.provider-workspace) { min-width:320px; }
 .provider-patient-match-dialog [data-match-results-help] { color:var(--scribe-muted); }
 .provider-patient-match-dialog [data-match-status]:empty,.provider-patient-match-dialog [data-match-results]:empty { display:none; }
 /* Shrink the list before the search panel, reserving space for a full match card. */
-.provider-patient-match-dialog [data-match-results]:not(:empty) { display:grid; align-content:start; grid-auto-rows:max-content; gap:8px; padding:2px; flex:0 999 auto; min-height:6rem; overflow:auto; overscroll-behavior:contain; }
+.provider-patient-match-dialog [data-match-results]:not(:empty) { display:grid; align-content:start; grid-auto-rows:max-content; gap:8px; padding:2px; flex:0 999 auto; min-height:clamp(6rem,calc(var(--match-card-height, 0px) + 4px),calc(var(--patient-match-height, 100dvh) * 0.45)); overflow:auto; overscroll-behavior:contain; }
 .provider-match-actions { display:flex; align-items:stretch; gap:8px; flex:none; border-top:1px solid var(--scribe-border); }
 .provider-match-actions button { flex:1 1 auto; width:auto; margin:0; min-height:44px; font-size:16px; }
 .provider-match-actions [data-match-close] { flex:none; }

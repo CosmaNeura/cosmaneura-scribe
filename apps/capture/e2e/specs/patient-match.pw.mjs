@@ -1,4 +1,4 @@
-/* global window, document */
+/* global window, document, getComputedStyle */
 import {test,expect} from '@playwright/test';
 test.beforeEach(async ({page})=>{
   await page.clock.setFixedTime(new Date('2026-10-24T15:00:00Z'));
@@ -126,7 +126,8 @@ test('a keyboard-sized visual viewport keeps confirmation reachable without chan
     Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport});
   });
   await page.getByRole('button',{name:'Match patient later',exact:true}).click();
-  await page.getByLabel('Patient name or identifying details').focus();
+  const query = page.getByLabel('Patient name or identifying details');
+  await query.focus();
   await page.evaluate(()=>{
     Object.assign(window.visualViewport,{height:360,offsetTop:48});
     window.visualViewport.dispatchEvent(new Event('resize'));
@@ -136,9 +137,14 @@ test('a keyboard-sized visual viewport keeps confirmation reachable without chan
   const box=await dialog.boundingBox();
   expect(box.y).toBeGreaterThanOrEqual(64);
   expect(box.y+box.height).toBeLessThanOrEqual(392);
+  await expect(query).toBeFocused();
+  await expect(query).toBeInViewport({ratio:1});
   const confirm=page.getByRole('button',{name:'Keep this as a new patient',exact:true});
   const cards=page.locator('.provider-match-result');
+  const name = cards.first().locator('strong');
+  expect(await name.evaluate(node => node.clientHeight > parseFloat(getComputedStyle(node).lineHeight))).toBe(true);
   await expect(cards.first()).toBeInViewport({ratio:1});
+  await expect(cards.first().getByText('Match this patient')).toBeInViewport({ratio:1});
   await expectPinnedActions(page);
   await page.locator('[data-match-results]').evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await expect(cards.last()).toBeInViewport({ratio:1});

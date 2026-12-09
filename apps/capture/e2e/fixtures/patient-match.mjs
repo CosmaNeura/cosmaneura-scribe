@@ -14,6 +14,7 @@ const candidates = [
 ];
 const moreResults = new URLSearchParams(window.location.search).has('long-list');
 if (moreResults) {
+  candidates[0].name = 'Synthetic patient with a long family name for matching';
   for (let index = 3; index <= 12; index++) {
     candidates.push({
       ...candidates[0],
