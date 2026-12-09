@@ -1229,7 +1229,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     const activeContext = context, expectedKey = activeNotePreparation(progress())?.key;
     // Automatic recovery is read-only. A newer-source successor may offer a
     // separate explicit same-key retry after paired current not-prepared reads.
-    show(`<h1>Recording saved</h1><p class="provider-writing-note">Writing your visit note…</p><p data-note-readiness role="status">Your draft will appear here automatically when it is ready.</p><p class="provider-note-wait-time" data-note-wait-time aria-live="off">Checking automatically · 0s</p><button class="provider-primary" data-workspace-action="encounters">Back to today’s patients</button><details class="provider-note-options"><summary>Details</summary><button data-workspace-action="check-note">Check for note</button><button data-workspace-action="review">Review transcript</button><button data-workspace-action="core">Open the dashboard</button>${progress().notePreparationSuccessors?.at(-1)?.key === expectedKey ? '<button hidden disabled data-workspace-action="retry-updated-note">Retry updated draft</button>' : ""}</details>`);
+    show(`<h1>Recording saved</h1><p class="provider-writing-note">Writing your visit note…</p><p data-note-readiness role="status">It’s fine to leave. The note will appear in Today’s patients as Note ready when it is ready.</p><p class="provider-note-wait-time" data-note-wait-time aria-live="off">Still preparing your note…</p><button class="provider-primary" data-workspace-action="encounters">Back to today’s patients</button><button data-workspace-action="check-note">Check for note</button><details class="provider-note-options"><summary>Details</summary><button data-workspace-action="review">Review transcript</button><button data-workspace-action="core">Open the dashboard</button>${progress().notePreparationSuccessors?.at(-1)?.key === expectedKey ? '<button hidden disabled data-workspace-action="retry-updated-note">Retry updated draft</button>' : ""}</details>`);
     let closed = false, checking = false, expired = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reading: AbortController | null = null;
@@ -1243,7 +1243,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     const updateWaitTime = (): void => {
       if (!active()) return;
       waitTime.textContent = expired ? "Automatic checking paused."
-        : `Checking automatically · ${Math.floor((performance.now() - startedAt) / 1000)}s`;
+        : "Still preparing your note…";
       if (expired) options.open = true;
     };
     const elapsedTimer = setInterval(updateWaitTime, 1000);
@@ -1251,7 +1251,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       if (!active()) return;
       status.textContent = expired
         ? "The draft is not confirmed yet. Choose Check for note to look again. Your saved work is retained."
-        : "Your draft will appear here automatically when it is ready. You do not need to refresh.";
+        : "It’s fine to leave. The note will appear in Today’s patients as Note ready when it is ready.";
       updateWaitTime();
     };
     const check = async (automatic = false): Promise<void> => {

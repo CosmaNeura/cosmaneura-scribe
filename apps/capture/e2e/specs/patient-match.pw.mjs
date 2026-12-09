@@ -58,6 +58,21 @@ test('opening on a narrow phone focuses the heading and keeps the native date fi
   expect(await page.evaluate(()=>window.matchLab.requests)).toHaveLength(0);
 });
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+  test(`Match later and Keep this as a new patient stay in the viewport at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.getByRole('button',{name:'Match later',exact:true}).click();
+    await page.getByRole('button',{name:'Match patient later',exact:true}).click();
+    const keep = page.getByRole('button',{name:'Keep this as a new patient',exact:true});
+    const later = page.getByRole('button',{name:'Match later',exact:true});
+    await expect(keep).toBeVisible();
+    await expect(later).toBeVisible();
+    await expect(keep).toBeInViewport();
+    await expect(later).toBeInViewport();
+    expect(await page.evaluate(()=>window.matchLab.requests)).toHaveLength(0);
+  });
+}
+
 test('a keyboard-sized visual viewport keeps confirmation reachable without changing the request',async({page})=>{
   await page.getByRole('button',{name:'Match later',exact:true}).click();
   await page.setViewportSize({width:402,height:874});
