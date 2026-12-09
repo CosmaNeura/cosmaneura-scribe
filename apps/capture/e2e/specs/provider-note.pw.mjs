@@ -189,17 +189,20 @@ test("leaving the waiting screen still shows Note ready in Today's patients when
   const checkNote = page.getByRole("button", { name: "Check for note", exact: true });
   await expect(checkNote).toBeVisible();
   await expect(page.locator(".provider-note-options [data-workspace-action='check-note']")).toHaveCount(0);
-  await checkNote.click();
-  server.releaseDraft();
-  await page.clock.runFor(4_000);
-  await expect(page.getByRole("textbox", { name: "Plan", exact: true })).toHaveValue(server.original.fields.Plan);
-  expect(server.calls.filter(call => call === "read").length).toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Back to encounters", exact: true }).click();
+  await page.getByRole("button", { name: "Back to today’s patients", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Today's patients", exact: true })).toBeVisible();
   const row = page.locator(`[data-visit-ref="${server.scope.appointmentRef}"]`);
+  await expect(row.getByText("Note ready", { exact: true })).toHaveCount(0);
+  server.releaseDraft();
+  await page.evaluate(ref => {
+    window.noteLab.catalog = window.noteLab.catalog.map(entry => entry.appointmentRef === ref
+      ? { ...entry, status: "draft_ready" } : entry);
+  }, server.scope.appointmentRef);
+  const before = await page.evaluate(() => window.noteLab.listCalls);
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => page.evaluate(() => window.noteLab.listCalls)).toBeGreaterThan(before);
   await expect(row.getByText("Note ready", { exact: true })).toBeVisible();
   await expect(row.getByRole("button", { name: "Open note", exact: true })).toBeVisible();
-  expect(await page.evaluate(() => window.noteLab.listCalls)).toBeGreaterThan(0);
   expect(await page.evaluate(() => globalThis.__noteLabMediaCalls)).toBe(0);
   server.assertHealthy();
 });

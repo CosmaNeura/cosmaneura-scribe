@@ -60,46 +60,70 @@ test('opening on a narrow phone focuses the heading and keeps the native date fi
 
 async function fillLongSyntheticResults(page) {
   await page.evaluate(() => {
+    const help = document.querySelector('[data-match-results-help]');
     const results = document.querySelector('[data-match-results]');
     if (!results) throw new Error('match results missing');
+    if (help) {
+      help.hidden = false;
+      help.textContent = 'Choose only after checking the patient’s details.';
+    }
     const names = [
       'Synthetic Alpha', 'Synthetic Bravo', 'Synthetic Charlie', 'Synthetic Delta',
       'Synthetic Echo', 'Synthetic Foxtrot', 'Synthetic Golf', 'Synthetic Hotel',
       'Synthetic India', 'Synthetic Juliet', 'Synthetic Kilo', 'Synthetic Lima',
     ];
-    results.innerHTML = '<p>Choose only after checking the patient’s details.</p>'
-      + names.map((name, index) => (
-        `<button class="provider-match-result" data-match-patient="patient_01j00000000000000000000${String(index + 10).padStart(3, '0')}">`
-        + `<strong>${name}</strong>`
-        + `<span>DOB 198${index % 10}-0${(index % 9) + 1}-1${index % 9}</span>`
-        + '<span>Match this patient</span></button>'
-      )).join('');
+    results.innerHTML = names.map((name, index) => (
+      `<button class="provider-match-result" data-match-patient="patient_01j00000000000000000000${String(index + 10).padStart(3, '0')}">`
+      + `<strong>${name}</strong>`
+      + `<span>DOB 198${index % 10}-0${(index % 9) + 1}-1${index % 9}</span>`
+      + '<span>Match this patient</span></button>'
+    )).join('');
   });
 }
 
-for (const viewport of [
-  { width: 390, height: 844 },
-  { width: 390, height: 600 },
-  { width: 320, height: 568 },
-  { width: 1440, height: 900 },
-]) {
-  test(`long match results keep first card and escape actions reachable at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+  test(`long match results keep first card and escape actions on screen without scrolling at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.getByRole('button',{name:'Match later',exact:true}).click();
+    await page.getByRole('button',{name:'Match patient later',exact:true}).click();
+    await fillLongSyntheticResults(page);
+    const dialog = page.getByRole('dialog');
+    expect(await dialog.evaluate(node => node.scrollTop)).toBe(0);
+    const firstCard = page.locator('.provider-match-result').first();
+    const matchAction = firstCard.getByText('Match this patient', { exact: true });
+    const keep = page.getByRole('button',{name:'Keep this as a new patient',exact:true});
+    const later = page.getByRole('button',{name:'Match later',exact:true});
+    await expect(firstCard).toBeInViewport({ ratio: 1 });
+    await expect(matchAction).toBeInViewport({ ratio: 1 });
+    await expect(keep).toBeInViewport({ ratio: 1 });
+    await expect(later).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate(node => node.scrollTop)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(await page.evaluate(()=>window.matchLab.requests)).toHaveLength(0);
+  });
+}
+
+async function scrollFullyIntoView(locator) {
+  await locator.evaluate(node => node.scrollIntoView({ block: 'center', inline: 'nearest' }));
+}
+
+for (const viewport of [{ width: 390, height: 600 }, { width: 320, height: 568 }]) {
+  test(`long match results stay reachable by dialog scroll at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.getByRole('button',{name:'Match later',exact:true}).click();
     await page.getByRole('button',{name:'Match patient later',exact:true}).click();
     await fillLongSyntheticResults(page);
     const firstCard = page.locator('.provider-match-result').first();
     const matchAction = firstCard.getByText('Match this patient', { exact: true });
-    await firstCard.scrollIntoViewIfNeeded();
-    await expect(firstCard).toBeInViewport({ ratio: 1 });
-    await matchAction.scrollIntoViewIfNeeded();
-    await expect(matchAction).toBeInViewport({ ratio: 1 });
-    await expect(firstCard).toBeInViewport({ ratio: 1 });
     const keep = page.getByRole('button',{name:'Keep this as a new patient',exact:true});
     const later = page.getByRole('button',{name:'Match later',exact:true});
-    await keep.scrollIntoViewIfNeeded();
+    await scrollFullyIntoView(firstCard);
+    await expect(firstCard).toBeInViewport({ ratio: 1 });
+    await scrollFullyIntoView(matchAction);
+    await expect(matchAction).toBeInViewport({ ratio: 1 });
+    await scrollFullyIntoView(keep);
     await expect(keep).toBeInViewport({ ratio: 1 });
-    await later.scrollIntoViewIfNeeded();
+    await scrollFullyIntoView(later);
     await expect(later).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(await page.evaluate(()=>window.matchLab.requests)).toHaveLength(0);

@@ -81,18 +81,26 @@ html:has(.provider-workspace) { min-width:320px; }
 .provider-unsaved-dialog::backdrop,.provider-audio-dialog::backdrop { background:#10282066; }
 .provider-unsaved-dialog h2 { margin-top:0; }
 .provider-unsaved-dialog button { display:block; width:100%; margin-top:12px; }
-.provider-patient-match-dialog { position:fixed; inset:auto; top:calc(var(--patient-match-top,0px) + var(--patient-match-height,100dvh) / 2); left:calc(var(--patient-match-left,0px) + var(--patient-match-width,100vw) / 2); transform:translate(-50%,-50%); margin:0; width:min(480px,calc(var(--patient-match-width,100vw) - 32px)); max-height:calc(var(--patient-match-height,100dvh) - 32px); overscroll-behavior:contain; padding:20px; overflow:auto; }
-.provider-patient-match-dialog[open] { display:flex; flex-direction:column; gap:12px; }
+.provider-patient-match-dialog { position:fixed; inset:auto; top:calc(var(--patient-match-top,0px) + var(--patient-match-height,100dvh) / 2); left:calc(var(--patient-match-left,0px) + var(--patient-match-width,100vw) / 2); transform:translate(-50%,-50%); margin:0; width:min(480px,calc(var(--patient-match-width,100vw) - 32px)); max-height:calc(var(--patient-match-height,100dvh) - 32px); overscroll-behavior:contain; padding:16px; overflow:auto; }
+.provider-patient-match-dialog[open] { display:flex; flex-direction:column; gap:8px; overflow:hidden; }
 .provider-patient-match-dialog :is(form,label,input) { min-width:0; max-width:100%; }
 .provider-patient-match-dialog input[type=date] { display:block; min-inline-size:0; }
-.provider-patient-match-dialog[open] > p { margin:0; flex:0 0 auto; }
-.provider-patient-match-dialog[open] form { display:grid; gap:10px; margin:0; flex:0 0 auto; }
-.provider-patient-match-dialog form button { margin-top:4px; }
-.provider-patient-match-dialog[open] [data-match-results] { display:grid; gap:10px; margin:0; min-height:calc(7.5rem + 2.75rem); flex:1 1 auto; overflow:auto; }
-.provider-patient-match-dialog[open] [data-match-status] { margin:0; flex:0 0 auto; }
-.provider-patient-match-dialog[open] :is([data-match-new],[data-match-close],[data-match-retry],[data-match-correct]) { flex:0 0 auto; margin-top:4px; }
+.provider-patient-match-dialog[open] > h2 { margin:0; flex:0 0 auto; font-size:1.35rem; }
+.provider-patient-match-dialog[open] > p { margin:0; flex:0 0 auto; font-size:16px; }
+.provider-patient-match-dialog[open] form { display:grid; gap:6px; margin:0; flex:0 0 auto; }
+.provider-patient-match-dialog form label { margin-top:0; font-size:16px; }
+.provider-patient-match-dialog form button { margin-top:2px; min-height:44px; }
+.provider-patient-match-dialog[open] [data-match-results-help] { margin:0; flex:0 0 auto; font-size:15px; color:var(--scribe-muted); }
+.provider-patient-match-dialog[open] [data-match-results-help][hidden] { display:none; }
+.provider-patient-match-dialog[open] [data-match-results] { display:grid; gap:8px; margin:0; min-height:7.5rem; flex:1 1 auto; min-width:0; overflow:auto; }
+.provider-patient-match-dialog[open] [data-match-status]:empty { display:none; }
+.provider-patient-match-dialog[open] [data-match-status] { margin:0; flex:0 0 auto; font-size:15px; }
+.provider-patient-match-dialog[open] :is([data-match-new],[data-match-close],[data-match-retry],[data-match-correct]) { flex:0 0 auto; margin-top:2px; min-height:44px; }
 .provider-patient-match-dialog .provider-match-result { display:grid; gap:6px; justify-items:start; text-align:left; padding:12px 14px; margin-top:0; min-height:7.5rem; border:1px solid var(--scribe-border); border-radius:12px; background:white; }
 .provider-patient-match-dialog .provider-match-result strong,.provider-patient-match-dialog .provider-match-result span { display:block; overflow-wrap:anywhere; }
+@media (max-height:700px) {
+  .provider-patient-match-dialog[open] { overflow:auto; }
+}
 .provider-writing-note { margin:0 0 8px; font-size:1.15rem; color:var(--scribe-heading); }
 .provider-note-wait-time { margin:0 0 16px; color:var(--scribe-muted); }
 .provider-note-options { margin-top:16px; }

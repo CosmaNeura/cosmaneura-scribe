@@ -17,11 +17,13 @@ export function mountPatientMatch(container: HTMLElement, options: {
   container.innerHTML = `<dialog class="provider-unsaved-dialog provider-patient-match-dialog" aria-labelledby="patient-match-title"><h2 id="patient-match-title" tabindex="-1" autofocus>Match this patient</h2>
     <p>${options.purpose === "new-visit" ? "Confirm the patient’s details before starting a separate visit. The earlier visit and recording stay unchanged." : "You can save and review the note before matching. Confirm the patient’s details before linking a record."}</p>
     <form data-match-search><label>Patient name or identifying details<input name="match-query" value="${escapeText(options.encounter.identity?.name ?? options.encounter.patientName ?? options.encounter.title)}" maxlength="200" autocomplete="off"></label><label>Date of birth (optional)<input name="match-dob" type="date" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}"></label><button type="submit">Find patient</button></form>
+    <p data-match-results-help hidden></p>
     <div data-match-results></div><p data-match-status role="status">${invalidPending ? "The saved request has an invalid date of birth. Review the date before matching." : pending ? "A previous match isn’t confirmed yet. Try again to check the same request." : ""}</p>
     ${invalidPending ? '<button data-match-correct>Correct patient details</button>' : pending ? '<button data-match-retry>Try again</button>' : '<button class="provider-text-link" data-match-new>Keep this as a new patient</button>'}
     <button class="provider-text-link" data-match-close>Match later</button></dialog>`;
   const dialog = container.querySelector<HTMLDialogElement>("dialog")!, status = container.querySelector<HTMLElement>("[data-match-status]")!;
   const form = container.querySelector<HTMLFormElement>("form")!, results = container.querySelector<HTMLElement>("[data-match-results]")!;
+  const resultsHelp = container.querySelector<HTMLElement>("[data-match-results-help]")!;
   const dobInput = form.querySelector<HTMLInputElement>('[name="match-dob"]')!;
   if (invalidPending && pending.selection.kind === "confirm_new") dobInput.value = pending.selection.dateOfBirth ?? "";
   const validateDate = (dob: string | null): boolean => {
@@ -55,6 +57,7 @@ export function mountPatientMatch(container: HTMLElement, options: {
     const current = await options.setup.patientCandidates(options.encounter, "", null, options.signal);
     if (!active() || current.identity.version <= pending.expectedVersion) return;
     identity = current.identity;
+    resultsHelp.hidden = true; resultsHelp.textContent = "";
     results.innerHTML = `<p>This visit now belongs to ${escapeText(identity.name)}${identity.dateOfBirth ? ` · DOB ${escapeText(identity.dateOfBirth)}` : ''}.</p><button data-match-current>Keep the current patient</button><button data-match-compare>Review another match</button>`;
     status.textContent = "The patient details changed on another device. Compare before choosing another record.";
   };
@@ -90,7 +93,14 @@ export function mountPatientMatch(container: HTMLElement, options: {
       const query = form.querySelector<HTMLInputElement>('[name="match-query"]')!.value.trim(), dob = form.querySelector<HTMLInputElement>('[name="match-dob"]')!.value || null;
       const value = await options.setup.patientCandidates(options.encounter, query, dob, options.signal);
       if (!active()) return; identity = value.identity;
-      results.innerHTML = value.patients.length ? `<p>Choose only after checking the patient’s details.</p>${value.patients.map(patient => `<button class="provider-match-result" data-match-patient="${escapeText(patient.patientRef)}"><strong>${escapeText(patient.name)}</strong><span>${patient.dateOfBirth ? `DOB ${escapeText(patient.dateOfBirth)}` : 'DOB not provided'}</span><span>Match this patient</span></button>`).join("")}` : '<p>No matching records found. You can keep this as a new patient.</p>';
+      if (value.patients.length) {
+        resultsHelp.hidden = false;
+        resultsHelp.textContent = "Choose only after checking the patient’s details.";
+        results.innerHTML = value.patients.map(patient => `<button class="provider-match-result" data-match-patient="${escapeText(patient.patientRef)}"><strong>${escapeText(patient.name)}</strong><span>${patient.dateOfBirth ? `DOB ${escapeText(patient.dateOfBirth)}` : 'DOB not provided'}</span><span>Match this patient</span></button>`).join("");
+      } else {
+        resultsHelp.hidden = true; resultsHelp.textContent = "";
+        results.innerHTML = '<p>No matching records found. You can keep this as a new patient.</p>';
+      }
       status.textContent = value.moreResults ? "Enter more details to narrow these results." : "";
     } catch { if (active()) status.textContent = "We couldn’t find patients. Try again or match later."; }
     finally { if (active()) disabled(false); }
@@ -103,7 +113,7 @@ export function mountPatientMatch(container: HTMLElement, options: {
       disabled(true);
       void options.retain(null).then(() => {
         if (!active()) return;
-        button.remove(); results.replaceChildren(); status.textContent = "Correct or clear the date, then choose a patient.";
+        button.remove(); resultsHelp.hidden = true; resultsHelp.textContent = ""; results.replaceChildren(); status.textContent = "Correct or clear the date, then choose a patient.";
         results.insertAdjacentHTML("afterend", '<button class="provider-text-link" data-match-new>Keep this as a new patient</button>');
         disabled(false); dobInput.focus();
       }).catch(() => { if (active()) { status.textContent = "The saved request could not be cleared. Try again."; disabled(false); } });
