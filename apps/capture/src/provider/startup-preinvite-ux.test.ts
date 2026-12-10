@@ -48,7 +48,7 @@ describe("CTO-52b item 4 and 8 startup screens", () => {
     let release!: () => void;
     const pending = new Promise<never>(() => { /* stalled */ });
     const close = mountProviderStartup(root as unknown as HTMLElement, {
-      configuration: () => pending as never,
+      configuration: () => pending,
       application: () => new Promise(resolve => { release = () => resolve({ mount: () => async () => {} }); }),
     });
     await vi.advanceTimersByTimeAsync(20_000);

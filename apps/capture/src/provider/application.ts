@@ -397,7 +397,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
           failed = result.failed;
           if (!failed || attempt === sessionReadRetries || disposed || before !== observations) break;
           await new Promise<void>(resolve => {
-            setTimeout(resolve, sessionReadBackoffMs[Math.min(attempt, sessionReadBackoffMs.length - 1)]!);
+            setTimeout(resolve, sessionReadBackoffMs[Math.min(attempt, sessionReadBackoffMs.length - 1)]);
           });
         }
         if (!disposed && before === observations && failed) {
