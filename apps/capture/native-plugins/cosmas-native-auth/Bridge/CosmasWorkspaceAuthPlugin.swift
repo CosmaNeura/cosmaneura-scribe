@@ -178,7 +178,7 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
             if state.phase != .ready || self?.providerSourceRevision != state.revision {
                 self?.invalidateProviderSource()
             }
-            self?.notifyListeners("authStateChanged", data: Self.payload(state))
+            self?.notifyListeners("authStateChanged", data: self?.enrichedPayload(state) ?? Self.payload(state))
         }
     }
 
@@ -187,7 +187,7 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
             guard call.options.isEmpty else { return Self.reject(call) }
             self.initializeAuth()
             guard let auth = self.auth else { return Self.reject(call) }
-            call.resolve(Self.payload(auth.state()))
+            call.resolve(self.enrichedPayload(auth.state()))
         }
     }
 
@@ -293,10 +293,7 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
             self.initializeAuth()
             guard let auth = self.auth else { return Self.rejectProvider(call) }
             let state = auth.state()
-            var value = Self.payload(state)
-            if let name = auth.providerDisplayName(expectedRevision: state.revision) {
-                value["providerDisplayName"] = name
-            }
+            var value = self.enrichedPayload(state)
             value["providerReady"] = self.providerRequestsAvailable
             if self.nativeRecordingAvailable {
                 value["nativeRecordingVersion"] = 2
@@ -805,6 +802,18 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
     private static func rejectProvider(_ call: CAPPluginCall) {
         call.reject("Provider request unavailable", "provider_native_unavailable")
     }
+    @MainActor private func enrichedPayload(_ state: NativeAuthState) -> [String: Any] {
+        var value = Self.payload(state)
+        guard let auth else { return value }
+        if let name = auth.providerDisplayName(expectedRevision: state.revision) {
+            value["providerDisplayName"] = name
+        }
+        if let email = auth.providerEmail(expectedRevision: state.revision) {
+            value["providerEmail"] = email
+        }
+        return value
+    }
+
     @MainActor private static func payload(_ state: NativeAuthState) -> [String: Any] {
         let settings = Bundle.main.object(forInfoDictionaryKey: "CosmasNativeAuth") as? [String: Any]
         let profile = (settings?["identityProfile"] as? String).flatMap(NativeIdentityProfile.init(rawValue:))

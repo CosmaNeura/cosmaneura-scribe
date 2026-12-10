@@ -5,7 +5,7 @@ export interface AudioInputDevice {
   readonly current: boolean;
 }
 export interface AudioPreflightSnapshot {
-  readonly status: "checking" | "ready" | "permission_required" | "unavailable";
+  readonly status: "checking" | "ready" | "permission_prompt" | "permission_required" | "unavailable";
   readonly inputDevices: readonly AudioInputDevice[];
   readonly selectedInputId: string | null;
   readonly microphone: { readonly level: number; readonly ageMs: number } | null;

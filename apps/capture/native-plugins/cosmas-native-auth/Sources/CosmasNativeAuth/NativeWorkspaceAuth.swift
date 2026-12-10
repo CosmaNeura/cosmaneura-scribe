@@ -77,6 +77,7 @@ public enum NativeAuthReasonCode: String, Sendable {
     var loaded: Bool { get }
     var identity: NativeAuthIdentity? { get }
     var providerDisplayName: String? { get }
+    var providerEmail: String? { get }
     func signIn() async throws
     func freshToken() async throws -> String?
     func signOut() async throws
@@ -84,6 +85,7 @@ public enum NativeAuthReasonCode: String, Sendable {
 
 public extension NativeAuthDriver {
     var providerDisplayName: String? { nil }
+    var providerEmail: String? { nil }
 }
 
 /// Display suggestions only. Never included in identity, token or custody data.
@@ -198,6 +200,19 @@ public enum NativeProviderDisplayName {
         guard after.phase == .ready, after.revision == expectedRevision,
               after.identity == expected, driver.identity == expected else { return nil }
         return name
+    }
+
+    /// Synchronous account email for hand-off screens only. Never an auth grant.
+    public func providerEmail(expectedRevision: String) -> String? {
+        let before = state()
+        guard before.phase == .ready, before.revision == expectedRevision,
+              let expected = before.identity, let driver, driver.loaded else { return nil }
+        guard let email = driver.providerEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+              email.count >= 3, email.count <= 320, email.contains("@") else { return nil }
+        let after = state()
+        guard after.phase == .ready, after.revision == expectedRevision,
+              after.identity == expected, driver.identity == expected else { return nil }
+        return email
     }
 
     /// Stable device-custody namespace, never a credential or capture grant.
@@ -319,8 +334,20 @@ public enum NativeProviderDisplayName {
                     }
                 }) {
                 defer { self.pendingTokens.remove(operation) }
-                try Task.checkCancellation()
-                return try await driver.freshToken()
+                var lastError: (any Error)?
+                for attempt in 0..<3 {
+                    try Task.checkCancellation()
+                    do {
+                        if let token = try await driver.freshToken() { return token }
+                        lastError = NativeAuthError.tokenUnavailable
+                    } catch {
+                        lastError = error
+                    }
+                    if attempt == 2 { break }
+                    // Quiet credential-refresh retries before fencing the session.
+                    try await Task.sleep(for: .milliseconds(250 * (1 << attempt)))
+                }
+                throw lastError ?? NativeAuthError.tokenUnavailable
             }
             try Task.checkCancellation()
             guard transition == nil, revision == expectedRevision,

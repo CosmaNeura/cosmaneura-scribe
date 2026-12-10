@@ -12,6 +12,13 @@ export function bindPreparationControls(root: HTMLElement, options: { isIOS: boo
   onSetupInvalidated?: () => void;
 }): { snapshot(): AudioPreflightSnapshot | null; ready(): boolean; close(): Promise<void> } {
   const desktopName = root.ownerDocument.title === "Cosmas Scribe" ? "Cosmas Scribe" : "Scribe Desktop";
+  const displayedAppName = (): string => {
+    const doc = root.ownerDocument as Document & { title?: string; querySelector?: Document["querySelector"] };
+    const stamped = typeof doc.querySelector === "function"
+      ? doc.querySelector('meta[name="scribe-bundle-display-name"]')?.getAttribute("content")?.trim() ?? ""
+      : "";
+    return stamped || doc.title || (options.isIOS ? desktopName : desktopName);
+  };
   const lifetime = new AbortController(), signal = lifetime.signal;
   const externalAbort = (): void => lifetime.abort();
   options.signal.addEventListener("abort", externalAbort, { once: true }); if (options.signal.aborted) lifetime.abort();
@@ -50,34 +57,46 @@ export function bindPreparationControls(root: HTMLElement, options: { isIOS: boo
     root.querySelector<HTMLElement>("[data-recording-guidance]")!.textContent = video
       ? "Records your microphone and the call app’s audio. Chrome may include other tabs; pause videos or music."
       : "Keep both voices near the microphone.";
+    const appName = displayedAppName();
     const screenNeeded = video && snapshot?.meetingWindows?.state === "permission_required";
-    const requiredAccess = failed || screenNeeded || snapshot?.status === "permission_required" || snapshot?.status === "unavailable";
+    const micPrompt = snapshot?.status === "permission_prompt";
+    const micDenied = snapshot?.status === "permission_required";
+    const requiredAccess = failed || screenNeeded || micPrompt || micDenied || snapshot?.status === "unavailable";
     root.querySelector<HTMLElement>("[data-preflight-verdict]")!.textContent = selecting || snapshot?.status === "checking" ? "Checking recording access…"
       : failed ? "Recording access check did not complete."
       : screenNeeded ? "Screen Recording access is needed."
-      : snapshot?.status === "permission_required" ? "Microphone access is needed."
+      : micPrompt ? "Allow microphone access to continue."
+      : micDenied ? "Microphone access is turned off."
       : snapshot?.status === "unavailable" ? port ? "Microphone unavailable." : "Recording access could not be checked."
       : !options.open ? "Microphone access is checked when recording starts."
       : ready() ? "Ready to start. Not listening yet." : "Microphone ready. Not listening yet.";
     const access = root.querySelector<HTMLButtonElement>("[data-preflight-access]")!;
     const optionalAccess = root.querySelector<HTMLButtonElement>("[data-preflight-access-optional]")!;
-    access.hidden = !port?.requestRecordingAccess; access.disabled = selecting || !port;
+    access.hidden = !port?.requestRecordingAccess && !(options.isIOS && micDenied);
+    access.disabled = selecting || (!port && !(options.isIOS && micDenied));
+    access.textContent = options.isIOS && micPrompt ? "Allow microphone"
+      : options.isIOS && micDenied ? "Open Settings"
+      : "Check recording access";
+    access.dataset.preflightOpenSettings = options.isIOS && micDenied ? "true" : "";
     optionalAccess.hidden = !port?.requestRecordingAccess || requiredAccess; optionalAccess.disabled = selecting || !port;
     root.querySelector<HTMLElement>("[data-preflight-required-access]")!.hidden = !requiredAccess;
     const accessHelp = root.querySelector<HTMLElement>("[data-preflight-access-help]")!;
     accessHelp.textContent = failed ? "The check did not complete. Try again. No recording has started."
-      : !port ? "Choose Back, then reopen this visit to try again."
-      : screenNeeded || snapshot?.status === "permission_required" ? "Choose Check recording access to allow Scribe."
+      : !port && !(options.isIOS && micDenied) ? "Choose Back, then reopen this visit to try again."
+      : options.isIOS && micPrompt ? `Choose Allow microphone so ${appName} can record this visit.`
+      : options.isIOS && micDenied ? `Microphone access for ${appName} is off. Open Settings to allow it, then return here.`
+      : screenNeeded || micDenied ? `Choose Check recording access to allow ${appName}.`
+      : options.isIOS ? "Choose a microphone under Change if more than one is available."
       : "Connect a microphone, then choose it under Change.";
     const repair = root.querySelector<HTMLDetailsElement>("[data-preflight-repair]")!;
     const steps = screenNeeded ? [
       "Open System Settings → Privacy & Security → Screen Recording.",
       `Allow ${desktopName}. If it is already on, turn it off and on.`,
-      "Reopen Scribe if macOS asks, then choose Check recording access.",
-    ] : snapshot?.status === "permission_required" ? options.isIOS ? [
-      "Open Settings on this iPhone.", "Allow Microphone access for Scribe.", "Return to Scribe, then choose Check recording access.",
+      `Reopen ${appName} if macOS asks, then choose Check recording access.`,
+    ] : micDenied ? options.isIOS ? [
+      "Open Settings on this iPhone.", `Allow Microphone access for ${appName}.`, `Return to ${appName}, then continue.`,
     ] : [
-      "Open System Settings → Privacy & Security → Microphone.", `Allow ${desktopName}.`, "Return to Scribe, then choose Check recording access.",
+      "Open System Settings → Privacy & Security → Microphone.", `Allow ${desktopName}.`, `Return to ${appName}, then choose Check recording access.`,
     ] : [];
     repair.hidden = !steps.length;
     root.querySelector<HTMLOListElement>("[data-preflight-repair-steps]")!.replaceChildren(...steps.map(text => {
@@ -157,14 +176,21 @@ export function bindPreparationControls(root: HTMLElement, options: { isIOS: boo
     else if (button.hasAttribute("data-audio-done")) { dialog.close(); root.querySelector<HTMLButtonElement>("[data-change-audio]")?.focus(); }
     else if (button.hasAttribute("data-preflight-call-change")) { if (!selecting) { windowPickerOpen = true; paint(); select("[data-preflight-window]").focus(); } }
     else if (button.hasAttribute("data-preflight-call-done")) { if (!selecting) { windowPickerOpen = false; paint(); root.querySelector<HTMLButtonElement>("[data-preflight-call-change]")?.focus(); } }
-    else if (button.hasAttribute("data-preflight-access") || button.hasAttribute("data-preflight-access-optional")) void apply(() => port!.requestRecordingAccess!()).then(() => {
-      if (closed || signal.aborted || failed || snapshot?.status !== "ready") return;
-      // Granted access makes the direct setup action disappear. Keep keyboard
-      // focus on the next visible control without starting or consenting.
-      if (ready()) root.querySelector<HTMLElement>(root.querySelector<HTMLInputElement>('[name="consent"]')!.checked
-        ? '[data-workspace-action="prepare"]' : '[name="consent"]')?.focus();
-      else root.querySelector<HTMLButtonElement>("[data-preflight-call-change]")?.focus();
-    });
+    else if (button.hasAttribute("data-preflight-access") || button.hasAttribute("data-preflight-access-optional")) {
+      if (button.dataset.preflightOpenSettings === "true") {
+        try { globalThis.open?.("app-settings:", "_system"); } catch { /* Settings hand-off is best-effort. */ }
+        try { (root.ownerDocument.defaultView ?? globalThis).location.assign("app-settings:"); } catch { /* ignore */ }
+        return;
+      }
+      void apply(() => port!.requestRecordingAccess!()).then(() => {
+        if (closed || signal.aborted || failed || snapshot?.status !== "ready") return;
+        // Granted access makes the direct setup action disappear. Keep keyboard
+        // focus on the next visible control without starting or consenting.
+        if (ready()) root.querySelector<HTMLElement>(root.querySelector<HTMLInputElement>('[name="consent"]')!.checked
+          ? '[data-workspace-action="prepare"]' : '[name="consent"]')?.focus();
+        else root.querySelector<HTMLButtonElement>("[data-preflight-call-change]")?.focus();
+      });
+    }
     else if (button.hasAttribute("data-preflight-refresh")) void apply(() => port!.refreshMeetingWindows!());
     else {
       if (selecting) return;

@@ -26,6 +26,7 @@ import XCTest
     var hangSignIn = false
     var hangSignOut = false
     var signInCalls = 0
+    var tokenCalls = 0
     var failFirstSignInWith: (any Error)?
     private var signInContinuations: [CheckedContinuation<Void, any Error>] = []
     private var signOutContinuations: [CheckedContinuation<Void, any Error>] = []
@@ -59,7 +60,10 @@ import XCTest
       identity = try NativeAuthIdentity(coreUserID: "user_fixture1", sessionID: "sess_fixture1")
     }
 
-    func freshToken() async throws -> String? { nil }
+    func freshToken() async throws -> String? {
+      tokenCalls += 1
+      return nil
+    }
 
     func signOut() async throws {
       if hangSignOut {
@@ -340,5 +344,25 @@ import XCTest
     XCTAssertTrue(block.blocked)
     XCTAssertEqual(afterLoad.phase, .signOutPending)
     XCTAssertNil(afterLoad.identity)
+  }
+
+  /// Linux CI cannot run this XCTest; it is for local/macOS Xcode coverage of CTO-52b item 2.
+  func testCredentialRefreshRetriesQuietlyBeforeUnavailableFence() async throws {
+    let driver = FakeDriver()
+    driver.identity = try NativeAuthIdentity(coreUserID: "user_fixture1", sessionID: "sess_fixture1")
+    let block = MemoryBlock()
+    let auth = try makeAuth(driver: driver, block: block)
+    auth.networkTimeout = .seconds(5)
+    _ = auth.state()
+    XCTAssertEqual(auth.state().phase, .ready)
+    let revision = auth.state().revision
+    do {
+      _ = try await auth.token(expectedRevision: revision)
+      XCTFail("expected token failure after quiet retries")
+    } catch {
+      XCTAssertEqual(error as? NativeAuthError, .tokenUnavailable)
+    }
+    XCTAssertEqual(driver.tokenCalls, 3)
+    XCTAssertEqual(auth.state().phase, .unavailable)
   }
 }
