@@ -50,6 +50,8 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
   const isIOS = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
   let disposed = false, generation = 0, busy = false, busyEscape = false;
   let busyEscapeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Invalidates an in-flight run's finally so a canceled request cannot clear the next busy. */
+  let busyRun = 0;
   let recordingOpenPending = false;
   let recorderBlocksRefresh = false;
   let recorderUploadPending = false;
@@ -258,8 +260,20 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     notice.textContent = "We couldn't stop the recording. Try again.";
     show(`<h1>Recording stop needs attention</h1><p>We couldn't stop the recording. Try again.</p><p>Quit and reopen Scribe if it keeps failing. Your saved work is retained.</p><button data-workspace-action="retry-stop">Try again</button><button data-workspace-action="encounters">Back</button>`);
   };
+  const cancelBusyRequest = (): void => {
+    // Abort in-flight create so a retry cannot leave a duplicate visit.
+    if (patientCreation) { patientCreation.abort.abort(); patientCreation = null; }
+    cancelOpening?.();
+    generation += 1;
+    busyRun += 1;
+    clearBusyEscape();
+    busy = false; root.removeAttribute("aria-busy");
+    activity.hidden = true; activity.textContent = ""; activity.replaceChildren();
+    updateRefresh();
+  };
   const run = async (action: () => Promise<void>, timingAction?: string): Promise<void> => {
     if (disposed || (busy && !busyEscape) || host.signal.aborted) return;
+    const mine = ++busyRun;
     busy = true; busyEscape = false; notice.textContent = ""; step = "request";
     updateRefresh();
     root.setAttribute("aria-busy", "true");
@@ -268,22 +282,30 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     // Do not key this timer on encounter generation: list/open call clearEncounter,
     // which bumps generation while the same busy request is still in flight.
     busyEscapeTimer = setTimeout(() => {
-      if (disposed || !busy) return;
+      if (disposed || !busy || mine !== busyRun) return;
+      // Recording steps stay fenced: never open the re-entrancy guard mid-start.
+      if (recordingBusyStep()) {
+        activity.hidden = false;
+        activity.textContent = `Still working · ${Math.floor((performance.now() - started) / 1000)}s. Recording or upload is in progress; Cancel is unavailable so your recording is not interrupted.`;
+        return;
+      }
       busyEscape = true;
       root.setAttribute("aria-busy", "false");
       updateRefresh();
-      if (!recordingBusyStep()) {
-        activity.hidden = false;
-        activity.innerHTML = `Still working · ${Math.floor((performance.now() - started) / 1000)}s. <button type="button" data-workspace-action="cancel-busy">Cancel</button> <button type="button" data-workspace-action="encounters">Back</button>`;
-      } else {
-        activity.hidden = false;
-        activity.textContent = `Still working · ${Math.floor((performance.now() - started) / 1000)}s. Recording or upload is in progress; Cancel is unavailable so your recording is not interrupted.`;
-      }
+      activity.hidden = false;
+      activity.innerHTML = `Still working · ${Math.floor((performance.now() - started) / 1000)}s. <button type="button" data-workspace-action="cancel-busy">Cancel</button> <button type="button" data-workspace-action="encounters">Back</button>`;
     }, 20_000);
     const activityTimer = setInterval(() => {
-      if (disposed || host.signal.aborted || busyEscape) return;
+      if (disposed || host.signal.aborted || busyEscape || mine !== busyRun) return;
+      const elapsed = Math.floor((performance.now() - started) / 1000);
+      // Keep the recording fence closed after 20s; do not let the ticker overwrite it.
+      if (recordingBusyStep() && elapsed >= 20) {
+        activity.hidden = false;
+        activity.textContent = `Still working · ${elapsed}s. Recording or upload is in progress; Cancel is unavailable so your recording is not interrupted.`;
+        return;
+      }
       activity.hidden = !!content.querySelector("cosmaneura-capture");
-      activity.textContent = `Working · ${Math.floor((performance.now() - started) / 1000)}s. ${step === "encounter connection"
+      activity.textContent = `Working · ${elapsed}s. ${step === "encounter connection"
         ? "Opening this visit." : step === "saved encounter recovery" ? "Restoring saved work."
         : step === "encounter list" ? "Loading today’s patients."
         : step === "recording status check" ? "Checking recording status."
@@ -297,11 +319,13 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       outcome = "threw";
       pendingRecordingAction?.abort(); pendingRecordingAction = null;
       if (context) recentStates.delete(context.encounter.appointmentRef);
-      if (!disposed && !host.signal.aborted) {
+      if (!disposed && !host.signal.aborted && mine === busyRun) {
         const preparing = content.querySelector<HTMLElement>("[data-recording-preparation-status]");
         if (preparing && !preparing.hidden) preparing.textContent = "Recording has not started. Preparation could not be confirmed; return to Your encounters and reopen this visit.";
         if (error instanceof RecorderStopUnconfirmed) {
           showRecorderStopRetry();
+        } else if (error instanceof DOMException && error.name === "AbortError") {
+          notice.textContent = "That request was canceled. Your saved work is retained.";
         } else {
           notice.textContent = error instanceof CaptureDeviceCustodyError
             ? "This device could not confirm access to the recording key or saved recording state. Your saved work is retained."
@@ -332,16 +356,19 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
         }
       }
     } finally {
-      clearInterval(activityTimer); clearBusyEscape();
-      activity.hidden = true; activity.textContent = ""; activity.replaceChildren();
-      busy = false; root.removeAttribute("aria-busy");
-      updateRefresh();
-      finishTiming(disposed || host.signal.aborted ? "cancelled" : outcome);
-      if (leaveAfterRecordingPreparation && !disposed && !host.signal.aborted) {
-        leaveAfterRecordingPreparation = false;
-        void run(() => guardNavigation("encounters"), "encounters");
+      clearInterval(activityTimer);
+      finishTiming(disposed || host.signal.aborted || mine !== busyRun ? "cancelled" : outcome);
+      if (mine === busyRun) {
+        clearBusyEscape();
+        activity.hidden = true; activity.textContent = ""; activity.replaceChildren();
+        busy = false; root.removeAttribute("aria-busy");
+        updateRefresh();
+        if (leaveAfterRecordingPreparation && !disposed && !host.signal.aborted) {
+          leaveAfterRecordingPreparation = false;
+          void run(() => guardNavigation("encounters"), "encounters");
+        }
+        flushRecordingOpen();
       }
-      flushRecordingOpen();
     }
   };
   const list = async (): Promise<void> => {
@@ -1696,13 +1723,8 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     if (button.dataset.workspaceAction === "cancel-recording-action") { cancelRecordingAction(); return; }
     if (button.dataset.workspaceAction === "cancel-busy") {
       if (!busyEscape || recordingBusyStep()) return;
-      cancelOpening?.();
-      generation += 1;
-      clearBusyEscape();
-      busy = false; root.removeAttribute("aria-busy");
-      activity.hidden = true; activity.replaceChildren();
+      cancelBusyRequest();
       notice.textContent = "That request was canceled. Your saved work is retained.";
-      updateRefresh();
       return;
     }
     if (button.dataset.workspaceAction === "retry-stop") {
@@ -1718,12 +1740,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
         return;
       }
       if (busy && busyEscape && button.dataset.workspaceAction === "encounters" && !recordingBusyStep()) {
-        cancelOpening?.();
-        generation += 1;
-        clearBusyEscape();
-        busy = false; root.removeAttribute("aria-busy");
-        activity.hidden = true; activity.replaceChildren();
-        updateRefresh();
+        cancelBusyRequest();
       }
     }
     // Only a currently displayed read-only opening can bypass the busy guard.

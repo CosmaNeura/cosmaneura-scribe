@@ -4,7 +4,11 @@ import { mountProviderWorkspace, type ProviderWorkspaceHost } from "./workspace"
 
 vi.mock("../capture-app", () => ({}));
 vi.mock("./workspace.css", () => ({}));
-vi.mock("./signin-preparation", () => ({ setupSignInPreparation: () => ({ dispose: () => undefined }) }));
+vi.mock("./signin-preparation", () => ({
+  setupSignInPreparation: () => ({
+    ready: () => undefined, invalidate: () => undefined, handoff: () => undefined, close: () => undefined,
+  }),
+}));
 vi.mock("./workflow-timing", () => ({ beginWorkflowTiming: () => () => undefined }));
 vi.mock("./record-ready-timing", () => ({ beginRecordReadyTiming: () => undefined }));
 vi.mock("./provider-preferences", () => ({ providerPreferences: async () => ({ value: null, remember: async () => undefined }) }));

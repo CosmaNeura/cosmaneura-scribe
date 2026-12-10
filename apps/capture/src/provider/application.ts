@@ -96,6 +96,8 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
   let disposed = false, busy = false, stopUnconfirmed = false, accessClosed = false, logoutPending = false;
   let accountDeleteInFlight = false;
   let operations = 0, signingOut = false;
+  /** Bumped on cancel-busy so a late finally cannot unlock the next action. */
+  let operationEpoch = 0;
   let closeDeletionDialog: (() => void) | undefined;
   let accountNotice: "deleted" | "session_expired" | "gone" | null = null;
   let recorderStopUnconfirmed = false;
@@ -189,6 +191,9 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     return email ? `Signed in as ${email}.` : state?.providerDisplayName
       ? `Signed in as ${state.providerDisplayName}.` : "Signed in.";
   };
+  const escapeHtml = (value: string): string => value
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
   const render = (): void => {
     if (disposed) return;
     const phase = state?.phase ?? (notice ? "unavailable" : "loading");
@@ -249,7 +254,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       if (!notice) message.textContent = `${signedInAsLine()} ${setup === "practice"
         ? "Practice membership is still missing. Join or create your practice, then choose Check access. Recording stays closed until access is confirmed."
         : "Scribe activation is still missing. Complete activation, then choose Check access. Recording stays closed until access is confirmed."}`;
-      recovery.innerHTML = `<p data-session-account>${signedInAsLine()}</p>`
+      recovery.innerHTML = `<p data-session-account>${escapeHtml(signedInAsLine())}</p>`
         + button("sign-out", "Use a different account")
         + (setup === "practice"
           ? (host.openPracticeSetup ? button("practice-setup", "Complete practice setup") : "") + button("open", "Check access")
@@ -265,7 +270,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       if (host.cancellation && cancellationCheckedRevision !== state?.revision) {
         title.textContent = "Check Scribe access";
         if (!notice) message.textContent = `${signedInAsLine()} Checking whether recording or read-only access is available for your account.`;
-        recovery.innerHTML = `<p data-session-account>${signedInAsLine()}</p>`
+        recovery.innerHTML = `<p data-session-account>${escapeHtml(signedInAsLine())}</p>`
           + button("sign-out", "Use a different account") + button("open", "Check access") + helpFooter();
       } else recovery.innerHTML = button("open", "Open workspace");
     }
@@ -501,12 +506,14 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     if (action === "cancel-busy") {
       if (!busyEscape) return;
       clearBusyEscape();
+      operationEpoch += 1;
       operations = 0; busy = false; checkingSession = false; signingOut = false;
       notice = "That request was canceled. Your saved recordings are kept.";
       render();
       return;
     }
     if (action === "sign-out" || action === "start-over" ? signingOut : (busy && !busyEscape)) return;
+    const mine = ++operationEpoch;
     operations += 1; busy = true; armBusyEscape();
     if (action === "sign-out" || action === "start-over") signingOut = true;
     if (action === "check") checkingSession = true;
@@ -586,18 +593,23 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         if (sessionState()?.phase === "ready") await close();
       } else if (action === "sign-in") {
         await close();
+        if (mine !== operationEpoch) return;
         const before = observations;
         try {
           const value = await host.session.signIn();
+          if (mine !== operationEpoch) return;
           if (before === observations) accept(value);
           await read();
+          if (mine !== operationEpoch) return;
           if (state?.phase === "ready") {
             signInAgain = false; reasonCode = ""; notice = "";
             await open();
           }
         } catch {
+          if (mine !== operationEpoch) return;
           signInAgain = true;
           await read();
+          if (mine !== operationEpoch) return;
           const nativeReason = sessionState()?.reasonCode;
           reasonCode = nativeReason && isPreClerkReason(nativeReason) ? nativeReason : "signin_unfinished";
           notice = preClerkNotice(reasonCode);
@@ -643,8 +655,11 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         reasonCode = reasonCode || "action_unconfirmed";
       }
     } finally {
-      operations -= 1; busy = operations > 0;
-      if (!busy) clearBusyEscape();
+      if (mine === operationEpoch) {
+        operations = Math.max(0, operations - 1);
+        busy = operations > 0;
+        if (!busy) clearBusyEscape();
+      }
       if (action === "sign-out" || action === "start-over") signingOut = false;
       if (action === "check") checkingSession = false;
       render();
