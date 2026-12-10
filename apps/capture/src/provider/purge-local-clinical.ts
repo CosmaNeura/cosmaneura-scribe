@@ -83,17 +83,30 @@ export function clinicalStoresFromKeys(
   return Object.fromEntries(CLINICAL_STORE_NAMES.map(n => [n, store(CLINICAL_KEY_PREFIXES[n])])) as LocalClinicalStores;
 }
 
+/** Visit-flow databases are `scribe-provider-flow:v1:${accountId}:${workspaceId}` (ios-host). */
+export function providerFlowDatabaseAccountId(name: string): string | null {
+  const parts = name.split(":");
+  if (parts.length !== 4 || parts[0] !== "scribe-provider-flow" || parts[1] !== "v1") return null;
+  const value = parts[2]!.toLowerCase();
+  return ACCOUNT_UUID.test(value) ? value : null;
+}
+
 export async function deleteProviderFlowDatabases(
   factory: IDBFactory | undefined = globalThis.indexedDB,
+  accountId?: string,
 ): Promise<void> {
   // H8: missing databases() is a failure; blocked delete is a failure.
   if (!factory || typeof factory.databases !== "function") {
     throw new Error("clinical_idb_databases_unsupported");
   }
+  // Other accounts signed into this install keep their flow databases and session keys.
+  const owner = typeof accountId === "string" ? accountId.toLowerCase() : "";
+  if (!ACCOUNT_UUID.test(owner)) throw new Error("clinical_account_unavailable");
   const rows = await factory.databases();
-  await Promise.all(rows.filter(row => typeof row.name === "string"
-    && row.name.startsWith("scribe-provider-flow:v1:")).map(row => new Promise<void>((resolve, reject) => {
-    const request = factory.deleteDatabase(row.name!);
+  const names = rows.map(row => row.name)
+    .filter((name): name is string => typeof name === "string" && providerFlowDatabaseAccountId(name) === owner);
+  await Promise.all(names.map(name => new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error ?? new Error("idb_delete_failed"));
     request.onblocked = () => reject(new Error("idb_delete_blocked"));
@@ -103,8 +116,9 @@ export async function deleteProviderFlowDatabases(
 export async function purgeLocalClinicalWithFlowDatabases(
   hostPurge: () => Promise<void>,
   factory?: IDBFactory,
+  accountId?: string,
 ): Promise<void> {
-  const results = await Promise.allSettled([hostPurge(), deleteProviderFlowDatabases(factory)]);
+  const results = await Promise.allSettled([hostPurge(), deleteProviderFlowDatabases(factory, accountId)]);
   const failed = results.find(result => result.status === "rejected");
   if (failed?.status === "rejected") {
     throw failed.reason instanceof Error ? failed.reason : new Error("clinical_purge_failed");
