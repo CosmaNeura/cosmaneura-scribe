@@ -77,6 +77,10 @@ import XCTest
     var description: String { "clerkkit generation foreground refresh guard" }
   }
 
+  private struct UnfinishedHostedAuthError: Error, CustomStringConvertible {
+    var description: String { "hosted clerk callback returned unfinished session" }
+  }
+
   private func policy() throws -> NativeTokenPolicy {
     try NativeTokenPolicy(
       issuer: "https://resolved-emu-53.clerk.accounts.dev",
@@ -257,5 +261,84 @@ import XCTest
     XCTAssertEqual(state.reasonCode, NativeAuthReasonCode.signInPreCallbackTimeout.rawValue)
     XCTAssertFalse(block.blocked)
     driver.completeHungSignIn()
+  }
+
+  func testNonPreClerkFailureAfterPriorSessionKeepsBlockOffOldWorkspace() async throws {
+    let prior = try NativeAuthIdentity(coreUserID: "user_fixture1", sessionID: "sess_fixture1")
+    let driver = FakeDriver()
+    driver.identity = prior
+    let block = MemoryBlock()
+    let auth = try makeAuth(driver: driver, block: block)
+    XCTAssertEqual(auth.state().phase, .ready)
+
+    driver.signOutError = URLError(.notConnectedToInternet)
+    do {
+      _ = try await auth.signOut()
+      XCTFail("expected unconfirmed sign-out")
+    } catch {
+      XCTAssertEqual(error as? NativeAuthError, .signOutPending)
+    }
+    XCTAssertTrue(block.blocked)
+    XCTAssertEqual(auth.state().phase, .signOutPending)
+
+    driver.signOutError = nil
+    driver.signInError = UnfinishedHostedAuthError()
+    do {
+      _ = try await auth.signIn()
+      XCTFail("expected unfinished hosted sign-in failure")
+    } catch {
+      XCTAssertEqual(error as? NativeAuthError, .signInFailed)
+    }
+    XCTAssertTrue(block.blocked)
+    let failed = auth.state()
+    XCTAssertEqual(failed.phase, .signOutPending)
+    XCTAssertEqual(failed.reasonCode, NativeAuthReasonCode.signInUnfinished.rawValue)
+    XCTAssertNil(failed.identity)
+
+    driver.identity = prior
+    let polled = auth.state()
+    XCTAssertTrue(block.blocked)
+    XCTAssertEqual(polled.phase, .signOutPending)
+    XCTAssertNil(polled.identity)
+  }
+
+  func testOfflineSignOutFailureThenRelaunchNeverRestoresOldWorkspace() async throws {
+    let prior = try NativeAuthIdentity(coreUserID: "user_fixture1", sessionID: "sess_fixture1")
+    let driver = FakeDriver()
+    driver.identity = prior
+    let block = MemoryBlock()
+    let auth = try makeAuth(driver: driver, block: block)
+    XCTAssertEqual(auth.state().phase, .ready)
+
+    driver.signOutError = URLError(.notConnectedToInternet)
+    do {
+      _ = try await auth.signOut()
+      XCTFail("expected unconfirmed sign-out")
+    } catch {
+      XCTAssertEqual(error as? NativeAuthError, .signOutPending)
+    }
+    XCTAssertTrue(block.blocked)
+
+    // Relaunch offline: durable block still set, driver not yet loaded.
+    let relaunch = FakeDriver()
+    relaunch.loaded = false
+    relaunch.identity = prior
+    let restarted = try makeAuth(driver: relaunch, block: block)
+    restarted.networkTimeout = .milliseconds(5)
+    XCTAssertEqual(restarted.state().phase, .signOutPending)
+    XCTAssertTrue(block.blocked)
+
+    try await Task.sleep(nanoseconds: 20_000_000)
+    let stillFenced = restarted.state()
+    XCTAssertTrue(block.blocked)
+    XCTAssertEqual(stillFenced.phase, .signOutPending)
+    XCTAssertNil(stillFenced.identity)
+
+    // Connectivity returns with the prior SDK session — still must not reopen it.
+    relaunch.loaded = true
+    let afterLoad = restarted.state()
+    XCTAssertTrue(block.blocked)
+    XCTAssertEqual(afterLoad.phase, .signOutPending)
+    XCTAssertNil(afterLoad.identity)
   }
 }

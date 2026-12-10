@@ -269,7 +269,10 @@ public enum NativeProviderDisplayName {
                 error, enteredHostedAuth: progress.enteredHostedAuth,
                 abandonment: progress.abandonment)
             if heldBlock {
-                if (!previouslyBlocked && !hasIdentity) || Self.isPreClerkReason(code) {
+                // Clear only for genuine pre-Clerk faults with no prior session.
+                // Mid-Clerk / unfinished failures and any prior block keep the
+                // fence so an unconfirmed logout cannot be reopened by state().
+                if !previouslyBlocked && !hasIdentity && Self.isPreClerkReason(code) {
                     try? block(false)
                     failedTokenIdentity = nil
                     finishSignInFailure(code, phase: .signedOut)
@@ -490,8 +493,10 @@ public enum NativeProviderDisplayName {
     private static func isPreClerkReason(_ code: NativeAuthReasonCode) -> Bool {
         switch code {
         case .signInKeychainWrite, .signInConfigInvalid, .signInBrowserUnopened,
-             .signInPreCallbackTimeout, .signInUnfinished:
+             .signInPreCallbackTimeout:
             return true
+        case .signInUnfinished:
+            return false
         }
     }
 
@@ -510,13 +515,9 @@ public enum NativeProviderDisplayName {
             return
         }
         if !driver.loaded {
-            if initializedAt.duration(to: .now) >= networkTimeout {
-                try block(false)
-                failedTokenIdentity = nil
-                change(.signedOut)
-            } else {
-                change(.signOutPending)
-            }
+            // Keep the durable fence while offline. Clearing on load timeout
+            // would let a later driver restore silently reopen the old session.
+            change(.signOutPending)
             return
         }
         // Install already stuck with a block and no identity recovers here.

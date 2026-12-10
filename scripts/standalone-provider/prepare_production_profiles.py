@@ -199,7 +199,10 @@ def prepare(
     )
     marker = environment_marker(PRODUCTION_CORE)
     profiles["ios"]["CFBundleDisplayName"] = "Scribe " + marker
-    build_number = "1"
+    # Same build-number source assemble already uses: sealed iOS CFBundleVersion.
+    build_number = str(profiles["ios"].get("CFBundleVersion") or "1")
+    if not re.fullmatch(r"\d{1,10}", build_number):
+        build_number = "1"
     profiles["ios"]["CFBundleVersion"] = build_number
     # Receipt is built only from packaging constants and the enable flag —
     # never from CosmasNativeAuth, client.publishable_key, or any secret var.

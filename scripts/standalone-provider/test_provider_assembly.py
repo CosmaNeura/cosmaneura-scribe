@@ -81,7 +81,10 @@ def test_production_assembly_binds_profiles_to_exact_native_helpers(
         (args.output / "desktop/native/ScribeDesktopProvider.app/Contents/Info.plist").read_bytes()
     )
     receipt = json.loads((args.output / "assembly.json").read_bytes())
+    build_receipt = json.loads((args.output / "build-receipt.json").read_bytes())
     assert ios["CosmasNativeAuth"]["enabled"] is enabled
+    assert ios["CosmasNativeAuth"]["frontendOrigin"] == "https://clerk.cosmaneura.com"
+    assert build_receipt["clerk_frontend_host"] == "clerk.cosmaneura.com"
     assert ios["CFBundleDisplayName"] == "Scribe P"
     assert ios["ScribeProviderApplication"] == {
         "profile": "core-production-organization-v1",
@@ -152,6 +155,7 @@ def test_audio_declaration_preserves_disabled_profile_and_identity(tmp_path: Pat
     (tmp_path / "auth/ScribeDesktopProvider_ClerkKit.bundle").mkdir()
     profile = {
         "CFBundleIdentifier": "com.cosmaneura.scribe.beta",
+        "CFBundleVersion": "42",
         "CosmasNativeAuth": {
             "enabled": False,
             "frontendOrigin": "https://resolved-emu-53.clerk.accounts.dev",
@@ -172,15 +176,34 @@ def test_audio_declaration_preserves_disabled_profile_and_identity(tmp_path: Pat
     )
     module.assemble(args)
     produced = plistlib.loads((args.output / "ios/StandaloneBuildProfile.plist").read_bytes())
+    build_receipt = json.loads((args.output / "build-receipt.json").read_text())
     assert produced["UIBackgroundModes"] == sorted(set((modes or []) + ["audio"]))
     assert produced["CosmasNativeAuth"] == profile["CosmasNativeAuth"]
     assert produced["CFBundleIdentifier"] == profile["CFBundleIdentifier"]
+    assert produced["CFBundleVersion"] == "42"
+    assert build_receipt["build_number"] == "42"
     assert produced["CFBundleDisplayName"] == "Scribe S"
     assert produced["ScribeProviderApplication"] == {"enabled": False, "uploadOrigins": []}
     assert json.loads((args.output / "assembly.json").read_text())["installed"] is False
     assert (tmp_path / "profile.plist").read_bytes() == original
     with pytest.raises(FileExistsError):
         module.assemble(args)
+
+
+def test_assemble_requires_frontend_origin_on_production_profile(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SCRIBE_FOUNDER_PRODUCTION_UNLOCK", "1")
+    module, args, _value, _build = production_fixture(tmp_path, enabled=True)
+    real_profiles = module.production_profiles
+
+    def strip_frontend_origin(args, helpers):
+        projected = real_profiles(args, helpers)
+        del projected["ios"]["CosmasNativeAuth"]["frontendOrigin"]
+        return projected
+
+    monkeypatch.setattr(module, "production_profiles", strip_frontend_origin)
+    with pytest.raises(ValueError, match="frontendOrigin"):
+        module.assemble(args, production_entry=True)
+    assert not args.output.exists()
 
 
 @pytest.mark.parametrize(
