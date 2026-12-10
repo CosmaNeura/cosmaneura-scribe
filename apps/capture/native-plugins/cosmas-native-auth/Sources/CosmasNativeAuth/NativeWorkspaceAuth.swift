@@ -53,6 +53,24 @@ public struct NativeAuthState: Equatable, Sendable, Codable {
     public let phase: Phase
     public let revision: String
     public let identity: NativeAuthIdentity?
+    /// Non-secret recovery code for fault screens. Never a token, key, or PHI.
+    public let reasonCode: String?
+
+    public init(phase: Phase, revision: String, identity: NativeAuthIdentity?,
+                reasonCode: String? = nil) {
+        self.phase = phase
+        self.revision = revision
+        self.identity = identity
+        self.reasonCode = reasonCode
+    }
+}
+
+public enum NativeAuthReasonCode: String, Sendable {
+    case signInKeychainWrite = "signin_keychain_write"
+    case signInConfigInvalid = "signin_config_invalid"
+    case signInBrowserUnopened = "signin_browser_unopened"
+    case signInPreCallbackTimeout = "signin_pre_callback_timeout"
+    case signInUnfinished = "signin_unfinished"
 }
 
 @MainActor public protocol NativeAuthDriver: AnyObject {
@@ -110,9 +128,11 @@ public enum NativeProviderDisplayName {
     private let initializedAt = ContinuousClock.now
     // Internal overrides support deterministic fault tests; callers cannot grant
     // longer waits through native configuration or renderer options.
-    var signInTimeout: Duration = .seconds(180)
+    // Ten minutes covers emailed one-time codes without background-time tricks.
+    var signInTimeout: Duration = .seconds(600)
     var networkTimeout: Duration = .seconds(30)
     private var storageFailed = false
+    private var reasonCode: String?
     public var onChange: (@MainActor (NativeAuthState) -> Void)?
 
     public init(
@@ -150,7 +170,7 @@ public enum NativeProviderDisplayName {
         guard let driver else { return snapshot() }
         do {
             if try blocked() {
-                change(.signOutPending)
+                try recoverOrphanAccessBlock(driver: driver)
             } else if !driver.loaded {
                 change(initializedAt.duration(to: .now) >= networkTimeout ? .unavailable : .loading)
             } else if let current = driver.identity, current.organizationID == organizationID {
@@ -203,42 +223,62 @@ public enum NativeProviderDisplayName {
 
     public func signIn() async throws -> NativeAuthState {
         guard transition == nil, pendingSignIns.isEmpty, pendingSignOuts.isEmpty else { throw NativeAuthError.busy }
-        guard !storageFailed, let driver else { throw NativeAuthError.unavailable }
+        guard !storageFailed, let driver else {
+            finishSignInFailure(.signInConfigInvalid, phase: .unavailable)
+            throw NativeAuthError.unavailable
+        }
         let operation = UUID()
         transition = operation
         pendingSignIns.insert(operation)
+        reasonCode = nil
         change(.signingIn)
         defer { if transition == operation { transition = nil } }
-        var launched = false
+        var heldBlock = false
+        var previouslyBlocked = false
+        let progress = SignInProgress()
+        var classified: NativeAuthReasonCode?
         do {
-            let previouslyBlocked = try blocked()
-            // A crash or cancellation during hosted auth must not activate an
-            // SDK session later without an explicit successful completion here.
-            try block(true)
-            launched = true
-            try await NativeAuthAwait<Void>().run(timeout: signInTimeout,
-                onAbandon: { _ in self.abandonMutation(operation) }) {
-                // Keep the guard until the actual SDK call ends, even if its
-                // caller has already timed out. Late sign-in cannot undo logout.
-                defer { self.pendingSignIns.remove(operation) }
-                try Task.checkCancellation()
-                if previouslyBlocked { try await driver.signOut() }
-                try Task.checkCancellation()
-                guard self.transition == operation else { throw NativeAuthError.sessionChanged }
-                try await driver.signIn()
+            previouslyBlocked = try blocked()
+            // Hold the durable block only while the hosted SDK call is in flight.
+            // Crash mid-flight stays blocked; launch recovery clears orphan blocks.
+            do {
+                try block(true)
+            } catch {
+                classified = .signInKeychainWrite
+                throw NativeAuthError.storageUnavailable
             }
-            // Only this caller can open access; an abandoned SDK task cannot.
+            heldBlock = true
+            try await runSignIn(
+                operation: operation, driver: driver, previouslyBlocked: previouslyBlocked,
+                progress: progress)
             try Task.checkCancellation()
             guard transition == operation, let current = driver.identity,
                   current.organizationID == organizationID,
                   current != failedTokenIdentity else { throw NativeAuthError.sessionChanged }
             try block(false)
+            heldBlock = false
             failedTokenIdentity = nil
+            reasonCode = nil
             change(.ready, identity: current)
             return snapshot()
         } catch {
-            if !launched { pendingSignIns.remove(operation) }
+            pendingSignIns.remove(operation)
             abandonMutation(operation)
+            let hasIdentity = scopedIdentity(driver) != nil
+            let code = classified ?? Self.classifySignInFailure(
+                error, enteredHostedAuth: progress.enteredHostedAuth,
+                abandonment: progress.abandonment)
+            if heldBlock {
+                if (!previouslyBlocked && !hasIdentity) || Self.isPreClerkReason(code) {
+                    try? block(false)
+                    failedTokenIdentity = nil
+                    finishSignInFailure(code, phase: .signedOut)
+                } else if !storageFailed {
+                    finishSignInFailure(code, phase: .signOutPending)
+                }
+            } else {
+                finishSignInFailure(code, phase: .signedOut)
+            }
             throw NativeAuthError.signInFailed
         }
     }
@@ -336,6 +376,20 @@ public enum NativeProviderDisplayName {
             // Keep the durable block and a safe UI even if logout's response is lost.
             if !launched { pendingSignOuts.remove(operation) }
             abandonMutation(operation)
+            // Start over / stranded recovery: no usable identity means local clear
+            // is enough even when the networked Clerk sign-out failed.
+            if scopedIdentity(driver) == nil {
+                do {
+                    try block(false)
+                    failedTokenIdentity = nil
+                    change(.signedOut)
+                    return snapshot()
+                } catch {
+                    if !storageFailed { change(.signOutPending) }
+                }
+            } else if !storageFailed {
+                change(.signOutPending)
+            }
             throw NativeAuthError.signOutPending
         }
     }
@@ -350,14 +404,143 @@ public enum NativeProviderDisplayName {
         return try tokenPolicy.initialWindowExpiration(token, identity: expected)
     }
 
+    private final class SignInProgress {
+        var enteredHostedAuth = false
+        var abandonment: NativeAuthAbandonment?
+    }
+
+    private func runSignIn(
+        operation: UUID, driver: any NativeAuthDriver, previouslyBlocked: Bool,
+        progress: SignInProgress
+    ) async throws {
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                try await NativeAuthAwait<Void>().run(timeout: signInTimeout,
+                    onAbandon: { reason in
+                        progress.abandonment = reason
+                        self.abandonMutation(operation)
+                    }) {
+                    // Keep the guard until the actual SDK call ends, even if its
+                    // caller has already timed out. Late sign-in cannot undo logout.
+                    defer { self.pendingSignIns.remove(operation) }
+                    try Task.checkCancellation()
+                    if previouslyBlocked { try await driver.signOut() }
+                    try Task.checkCancellation()
+                    guard self.transition == operation else { throw NativeAuthError.sessionChanged }
+                    progress.enteredHostedAuth = true
+                    try await driver.signIn()
+                }
+                return
+            } catch {
+                // One retry only when ClerkKit surfaces a detectable hosted-auth
+                // generation / foreground-refresh guard failure.
+                if attempt == 1, transition == operation, Self.retriableHostedAuthFailure(error) {
+                    pendingSignIns.insert(operation)
+                    progress.abandonment = nil
+                    continue
+                }
+                throw error
+            }
+        }
+    }
+
+    private static func retriableHostedAuthFailure(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if error as? NativeAuthError != nil { return false }
+        let text = String(describing: error).lowercased()
+        return text.contains("generation")
+            || text.contains("foreground")
+            || text.contains("not_in_foreground")
+            || text.contains("appnotactive")
+    }
+
+    private static func classifySignInFailure(
+        _ error: Error, enteredHostedAuth: Bool, abandonment: NativeAuthAbandonment?
+    ) -> NativeAuthReasonCode {
+        if let auth = error as? NativeAuthError {
+            if auth == .storageUnavailable { return .signInKeychainWrite }
+            if auth == .unavailable { return .signInConfigInvalid }
+        }
+        if abandonment != nil || error is CancellationError {
+            return .signInPreCallbackTimeout
+        }
+        let text = String(describing: error).lowercased()
+        if text.contains("keychain") || text.contains("errsec") || text.contains("storage") {
+            return .signInKeychainWrite
+        }
+        if text.contains("publishable") || text.contains("frontendorigin")
+            || text.contains("configuration") || text.contains("invalid url")
+            || text.contains("redirect") && text.contains("invalid") {
+            return .signInConfigInvalid
+        }
+        if !enteredHostedAuth {
+            return .signInConfigInvalid
+        }
+        if text.contains("aswebauthentication") || text.contains("presentation")
+            || text.contains("browser") || text.contains("not currently frontmost")
+            || text.contains("failed to start") || text.contains("cannot be shown")
+            || text.contains("auth session") {
+            return .signInBrowserUnopened
+        }
+        return .signInUnfinished
+    }
+
+    private static func isPreClerkReason(_ code: NativeAuthReasonCode) -> Bool {
+        switch code {
+        case .signInKeychainWrite, .signInConfigInvalid, .signInBrowserUnopened,
+             .signInPreCallbackTimeout, .signInUnfinished:
+            return true
+        }
+    }
+
+    private func finishSignInFailure(_ code: NativeAuthReasonCode, phase next: NativeAuthState.Phase) {
+        reasonCode = code.rawValue
+        phase = next
+        identity = nil
+        revision = UUID().uuidString.lowercased()
+        onChange?(snapshot())
+    }
+
+    private func recoverOrphanAccessBlock(driver: any NativeAuthDriver) throws {
+        if let current = scopedIdentity(driver) {
+            _ = current
+            change(.signOutPending)
+            return
+        }
+        if !driver.loaded {
+            if initializedAt.duration(to: .now) >= networkTimeout {
+                try block(false)
+                failedTokenIdentity = nil
+                change(.signedOut)
+            } else {
+                change(.signOutPending)
+            }
+            return
+        }
+        // Install already stuck with a block and no identity recovers here.
+        try block(false)
+        failedTokenIdentity = nil
+        change(.signedOut)
+    }
+
+    private func scopedIdentity(_ driver: any NativeAuthDriver) -> NativeAuthIdentity? {
+        guard let current = driver.identity, current.organizationID == organizationID else { return nil }
+        return current
+    }
+
     private func abandonMutation(_ operation: UUID) {
         guard transition == operation else { return }
         transition = nil
-        if !storageFailed { change(.signOutPending) }
+        // Bound in-memory guards: a hung SDK call must not block retries for the
+        // rest of the process. Late completion still fails the transition check.
+        pendingSignIns.remove(operation)
+        pendingSignOuts.remove(operation)
     }
 
     private func snapshot() -> NativeAuthState {
-        NativeAuthState(phase: phase, revision: revision, identity: identity)
+        NativeAuthState(phase: phase, revision: revision, identity: identity, reasonCode: reasonCode)
     }
 
     private func blocked() throws -> Bool {
@@ -381,6 +564,7 @@ public enum NativeProviderDisplayName {
     }
 
     private func change(_ next: NativeAuthState.Phase, identity nextIdentity: NativeAuthIdentity? = nil) {
+        if next == .ready { reasonCode = nil }
         guard phase != next || identity != nextIdentity else { return }
         phase = next
         identity = nextIdentity

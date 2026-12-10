@@ -202,8 +202,38 @@ def test_owner_input_projection_stays_disabled_and_preserves_source(tmp_path, mo
     assert projected["ios"]["CFBundleIdentifier"] == "com.cosmaneura.scribe.beta"
     assert projected["desktop"]["workspaceId"] == projected["receiver"]["beta_box_id"]
     assert json.loads((output / "status.json").read_text())["production_qualified"] is False
+    receipt = json.loads((output / "build-receipt.json").read_text())
+    assert receipt == {
+        "build_number": "1",
+        "auth_enabled": False,
+        "clerk_frontend_host": "clerk.cosmaneura.com",
+        "environment_marker": "P",
+        "scribe_production_organization_expected": True,
+    }
+    receipt_text = json.dumps(receipt)
+    assert "pk_" not in receipt_text and "sk_" not in receipt_text
     with pytest.raises(FileExistsError):
         prepare(source, output, i_am_john_unlocking_production=True)
+
+
+def test_build_receipt_never_contains_key_like_strings(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBE_FOUNDER_PRODUCTION_UNLOCK", "1")
+    source = tmp_path / "owner.json"
+    source.write_bytes(json.dumps(profile_input()).encode())
+    output = tmp_path / "receipt-check"
+    prepare(source, output, enable_clients=True, i_am_john_unlocking_production=True)
+    text = (output / "build-receipt.json").read_text()
+    assert "pk_" not in text and "sk_" not in text
+    receipt = json.loads(text)
+    assert receipt["auth_enabled"] is True
+    assert receipt["clerk_frontend_host"] == "clerk.cosmaneura.com"
+    assert set(receipt) == {
+        "build_number",
+        "auth_enabled",
+        "clerk_frontend_host",
+        "environment_marker",
+        "scribe_production_organization_expected",
+    }
 
 
 def test_owner_projection_rejects_staging_key_and_active_input():

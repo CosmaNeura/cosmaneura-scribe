@@ -48,6 +48,25 @@ interface Scope {
 
 const sessionReadTimeoutMs = 4_000;
 
+/** Non-secret package stamp from assemble-time meta tags / display name. */
+export function readProviderBuildDiagnostics(doc: ParentNode | Document = document): {
+  readonly build: string; readonly marker: string;
+} {
+  const attr = (name: string): string =>
+    doc.querySelector(`meta[name="${name}"]`)?.getAttribute("content")?.trim() ?? "";
+  const build = attr("scribe-build-number");
+  const marker = attr("scribe-environment-marker");
+  const display = attr("scribe-bundle-display-name")
+    || (doc instanceof Document ? doc.title : "")
+    || "";
+  const fromDisplay = /\b([SP])\b/u.exec(display)?.[1];
+  return {
+    build: /^\d{1,10}$/u.test(build) ? build : "—",
+    marker: marker === "S" || marker === "P" ? marker
+      : fromDisplay === "S" || fromDisplay === "P" ? fromDisplay : "—",
+  };
+}
+
 /** Own the standalone app's visible session and complete provider workspace.
  * Authentication policy remains in the native session owner. UI access closes
  * immediately on logout/revision change, while recorder ownership survives an
@@ -72,14 +91,17 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
   let setup: ProviderSetup | undefined, setupAbort: AbortController | undefined;
   let activationAttemptedRevision: string | null = null, practiceHandoffRevision: string | null = null;
   let practiceReturned = false;
+  let reasonCode = "";
+  let signInAgain = false;
   root.classList.add("provider-application");
   root.innerHTML = `<header class="provider-session-header"><div class="provider-brand"><span class="provider-brand-icon" aria-hidden="true">${scribeIcon}</span><strong>Scribe</strong></div><div data-session-actions></div></header>
     <section class="provider-session-status" aria-live="polite"><h1 data-session-title></h1><p data-session-message></p>
-    <div data-session-recovery></div></section><main data-provider-workflow></main>`;
+    <div data-session-recovery></div><p data-session-diagnostics hidden></p></section><main data-provider-workflow></main>`;
   const actions = root.querySelector<HTMLElement>("[data-session-actions]")!;
   const title = root.querySelector<HTMLElement>("[data-session-title]")!;
   const message = root.querySelector<HTMLElement>("[data-session-message]")!;
   const recovery = root.querySelector<HTMLElement>("[data-session-recovery]")!;
+  const diagnostics = root.querySelector<HTMLElement>("[data-session-diagnostics]");
   const workflow = root.querySelector<HTMLElement>("[data-provider-workflow]")!;
   const header = root.querySelector<HTMLElement>(".provider-session-header")!;
   const positionAccount = (): void => {
@@ -94,7 +116,36 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     workflow.dispatchEvent(new Event("scribe-open-recording"));
   };
   const requestRecordingOpen = (): void => { recordingOpenPending = true; flushRecordingOpen(); };
-  const button = (action: string, label: string): string => `<button data-session-action="${action}"${(action === "sign-out" ? signingOut : busy) ? " disabled" : ""}>${label}</button>`;
+  const button = (action: string, label: string): string => `<button data-session-action="${action}"${(action === "sign-out" || action === "start-over" ? signingOut : busy) ? " disabled" : ""}>${label}</button>`;
+  const preClerkNotice = (code: string): string => {
+    if (code === "signin_keychain_write") {
+      return "Sign-in couldn't secure this device. Sign in again, or reinstall if it keeps failing.";
+    }
+    if (code === "signin_config_invalid") {
+      return "Sign-in isn't configured on this build. Contact support with the code below.";
+    }
+    if (code === "signin_browser_unopened") {
+      return "The sign-in window didn't open. Sign in again.";
+    }
+    if (code === "signin_pre_callback_timeout") {
+      return "Sign-in didn't finish before the secure window closed. Sign in again.";
+    }
+    return "Sign-in didn't finish. You can sign in again.";
+  };
+  const isPreClerkReason = (code: string): boolean =>
+    code === "signin_keychain_write" || code === "signin_config_invalid"
+    || code === "signin_browser_unopened" || code === "signin_pre_callback_timeout"
+    || code === "signin_unfinished";
+  const showDiagnostics = (code: string): void => {
+    if (!diagnostics) return;
+    const { build, marker } = readProviderBuildDiagnostics();
+    diagnostics.hidden = false;
+    diagnostics.textContent = `Build ${build} · ${marker} · ${code}`;
+  };
+  const hideDiagnostics = (): void => {
+    if (!diagnostics) return;
+    diagnostics.hidden = true; diagnostics.textContent = "";
+  };
   const render = (): void => {
     if (disposed) return;
     const phase = state?.phase ?? (notice ? "unavailable" : "loading");
@@ -110,6 +161,9 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     [title.textContent, message.textContent] = shown[phase];
     if (notice) {
       if (state === null) title.textContent = "Session unavailable";
+      if (isPreClerkReason(reasonCode) && (phase === "signedOut" || phase === "unavailable")) {
+        title.textContent = "Sign-in didn't finish";
+      }
       message.textContent = notice;
     } else if (accountNotice && phase === "signedOut") {
       title.textContent = accountNotice === "deleted" ? "Account deleted"
@@ -142,10 +196,10 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         : "Your export window has ended. Starting visits and creating new notes remain disabled. Record destruction and its certificate have not been completed.";
       recovery.innerHTML = (cancellationReceipt.phase === "read-only-export" && host.openDashboard ? button("dashboard", "Open dashboard to read or export") : "")
         + button("check-cancellation", "Refresh access status");
-    } else if (logoutPending) {
+    } else if ((logoutPending || phase === "signOutPending") && !isPreClerkReason(reasonCode)) {
       title.textContent = "Sign-out needs attention";
-      message.textContent = "Your workspace is closed. Retry sign-out to finish.";
-      recovery.innerHTML = button("sign-out", "Retry sign out");
+      message.textContent = notice || "Your workspace is closed. Start over to clear this device and sign in again.";
+      recovery.innerHTML = button("start-over", "Start over");
     } else if (phase === "ready" && setup) {
       title.textContent = setup === "practice" ? "Complete practice setup" : "Finish Scribe activation";
       if (!notice) message.textContent = setup === "practice"
@@ -154,9 +208,9 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       recovery.innerHTML = setup === "practice"
         ? (host.openPracticeSetup ? button("practice-setup", "Complete practice setup") : "") + button("open", "Check access")
         : (host.activateScribe ? button("activate", "Retry activation") : button("open", "Check access"));
-    } else if (phase === "signedOut") recovery.innerHTML = button("sign-in", "Sign in");
-    else if (phase === "signOutPending") recovery.innerHTML = button("sign-out", "Retry sign out");
-    else if (phase === "unavailable" && state?.phase === "unavailable") {
+    } else if (phase === "signedOut") {
+      recovery.innerHTML = button("sign-in", signInAgain || reasonCode === "signin_unfinished" ? "Sign in again" : "Sign in");
+    } else if (phase === "unavailable" && state?.phase === "unavailable") {
       recovery.innerHTML = button("check", "Try again") + button("sign-in", "Sign in") + button("sign-out", "Sign out");
     } else if (phase === "unavailable") recovery.innerHTML = button("check", "Try again");
     else if (phase === "disabled") recovery.innerHTML = button("check", "Try again");
@@ -171,6 +225,10 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       && (phase === "unavailable" || phase === "disabled" || phase === "loading")) {
       message.textContent = "Checking your secure session…";
     }
+    if (reasonCode && (notice || logoutPending || phase === "signOutPending" || phase === "unavailable"
+      || phase === "disabled" || (phase === "signedOut" && signInAgain))) {
+      showDiagnostics(reasonCode);
+    } else hideDiagnostics();
     root.setAttribute("aria-busy", String(busy));
   };
   const invalidate = (): void => {
@@ -216,17 +274,34 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     cancelDialog?.(); cancelDialog = undefined;
     cancellationCheck?.abort(); cancellationCheck = undefined;
     cancellationCheckedRevision = null; cancellationReceipt = null;
+    const nativeReason = typeof value.reasonCode === "string"
+      && /^signin_[a-z0-9_]{1,40}$/u.test(value.reasonCode) ? value.reasonCode : "";
     state = { phase: value.phase, revision: value.revision,
-      ...(typeof value.providerDisplayName === "string" && value.providerDisplayName.length <= 200 ? { providerDisplayName: value.providerDisplayName } : {}) };
+      ...(typeof value.providerDisplayName === "string" && value.providerDisplayName.length <= 200 ? { providerDisplayName: value.providerDisplayName } : {}),
+      ...(nativeReason ? { reasonCode: nativeReason } : {}) };
     if (value.phase === "signedOut" && !accountDeleteInFlight) logoutPending = false;
-    if (value.phase === "signOutPending") logoutPending = true;
+    if (value.phase === "signOutPending" && !isPreClerkReason(nativeReason || reasonCode)) logoutPending = true;
     if (value.phase !== "signedOut") accountNotice = null;
+    if (value.phase === "ready" || value.phase === "signingIn") {
+      signInAgain = false;
+      if (value.phase === "ready") reasonCode = "";
+    } else if (nativeReason) {
+      reasonCode = nativeReason;
+      if (isPreClerkReason(nativeReason)) {
+        signInAgain = true;
+        logoutPending = false;
+        notice = preClerkNotice(nativeReason);
+      }
+    }
     if (scope && (value.phase !== "ready" || value.revision !== scope.revision)) {
       accessClosed = true; invalidate(); closeInBackground();
     }
     notice = accessClosed && value.phase === "ready"
       ? "Your session changed and the workspace was closed. Open workspace to check access again. Recording will not restart automatically."
-      : "";
+      : notice && (isPreClerkReason(reasonCode) || reasonCode === "signout_unconfirmed"
+        || reasonCode === "start_over_failed" || reasonCode === "start_over")
+        ? notice
+        : "";
     render();
   };
   const read = (): Promise<void> => {
@@ -344,11 +419,14 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     flushRecordingOpen();
   };
   const perform = async (action: string): Promise<void> => {
-    if (disposed || (action === "sign-out" ? signingOut : busy)) return;
+    if (disposed || (action === "sign-out" || action === "start-over" ? signingOut : busy)) return;
     operations += 1; busy = true;
-    if (action === "sign-out") signingOut = true;
+    if (action === "sign-out" || action === "start-over") signingOut = true;
     if (action === "check") checkingSession = true;
-    notice = ""; render();
+    notice = "";
+    if (action === "sign-in") { signInAgain = false; reasonCode = ""; }
+    else if (action !== "start-over") reasonCode = "";
+    render();
     try {
       if (action === "sign-out") {
         setupAbort?.abort(); practiceHandoffRevision = null;
@@ -365,6 +443,29 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         } else notice = "Sign-out could not be confirmed. Check the session and retry sign-out.";
         if (results[1].status === "rejected") stopUnconfirmed = true;
         await read();
+        if (notice) reasonCode = "signout_unconfirmed";
+      } else if (action === "start-over") {
+        setupAbort?.abort(); practiceHandoffRevision = null;
+        logoutPending = true;
+        accessClosed = true; invalidate();
+        const before = observations;
+        try {
+          await close().catch(() => undefined);
+          const value = await host.session.signOut();
+          if (before === observations) accept(value);
+          await read();
+          if (sessionState()?.phase === "signedOut") {
+            logoutPending = false; signInAgain = true; reasonCode = "start_over";
+            notice = "This device was cleared. Sign in again when you are ready.";
+          } else {
+            reasonCode = "start_over_failed";
+            notice = notice || "Start over could not finish. Your workspace stays closed.";
+          }
+        } catch {
+          reasonCode = "start_over_failed";
+          notice = "Start over could not finish. Your workspace stays closed.";
+          await read();
+        }
       } else if (action === "stop") {
         await close();
       } else if (action === "sign-in-stop") {
@@ -381,10 +482,24 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       } else if (action === "sign-in") {
         await close();
         const before = observations;
-        const value = await host.session.signIn();
-        if (before === observations) accept(value);
-        await read();
-        if (state?.phase === "ready") await open();
+        try {
+          const value = await host.session.signIn();
+          if (before === observations) accept(value);
+          await read();
+          if (state?.phase === "ready") {
+            signInAgain = false; reasonCode = ""; notice = "";
+            await open();
+          }
+        } catch {
+          signInAgain = true;
+          await read();
+          const nativeReason = sessionState()?.reasonCode;
+          reasonCode = nativeReason && isPreClerkReason(nativeReason) ? nativeReason : "signin_unfinished";
+          notice = preClerkNotice(reasonCode);
+          // Pre-Clerk faults must never strand on Retry sign out only.
+          if (isPreClerkReason(reasonCode)) logoutPending = false;
+          else if (sessionState()?.phase === "signOutPending") logoutPending = true;
+        }
       } else if (action === "cancel-scribe") {
         if (state?.phase !== "ready" || !host.cancellation) return;
         cancelDialog?.();
@@ -418,10 +533,13 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         }
       }
     } catch {
-      if (!stopUnconfirmed) notice = "This action could not be confirmed. Check your session and try again.";
+      if (!stopUnconfirmed && reasonCode !== "signin_unfinished" && reasonCode !== "start_over_failed") {
+        notice = "This action could not be confirmed. Check your session and try again.";
+        reasonCode = reasonCode || "action_unconfirmed";
+      }
     } finally {
       operations -= 1; busy = operations > 0;
-      if (action === "sign-out") signingOut = false;
+      if (action === "sign-out" || action === "start-over") signingOut = false;
       if (action === "check") checkingSession = false;
       render();
       recheckPractice();
