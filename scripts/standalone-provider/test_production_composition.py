@@ -201,9 +201,81 @@ def test_owner_input_projection_stays_disabled_and_preserves_source(tmp_path, mo
     assert projected["receiver"]["production"]["native_policy_receipt_sha256"] == "4" * 64
     assert projected["ios"]["CFBundleIdentifier"] == "com.cosmaneura.scribe.beta"
     assert projected["desktop"]["workspaceId"] == projected["receiver"]["beta_box_id"]
+    # Production iOS profile always carries Clerk frontendOrigin (issuer), never a key.
+    assert projected["ios"]["CosmasNativeAuth"]["frontendOrigin"] == "https://clerk.cosmaneura.com"
     assert json.loads((output / "status.json").read_text())["production_qualified"] is False
+    receipt = json.loads((output / "build-receipt.json").read_text())
+    assert receipt == {
+        "build_number": "1",
+        "auth_enabled": False,
+        "clerk_frontend_host": "clerk.cosmaneura.com",
+        "environment_marker": "P",
+        "scribe_production_organization_expected": True,
+    }
+    receipt_text = json.dumps(receipt)
+    assert "pk_" not in receipt_text and "sk_" not in receipt_text
     with pytest.raises(FileExistsError):
         prepare(source, output, i_am_john_unlocking_production=True)
+
+
+def test_build_receipt_never_contains_key_like_strings(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBE_FOUNDER_PRODUCTION_UNLOCK", "1")
+    source = tmp_path / "owner.json"
+    source.write_bytes(json.dumps(profile_input()).encode())
+    output = tmp_path / "receipt-check"
+    prepare(source, output, enable_clients=True, i_am_john_unlocking_production=True)
+    text = (output / "build-receipt.json").read_text()
+    assert "pk_" not in text and "sk_" not in text
+    receipt = json.loads(text)
+    assert receipt["auth_enabled"] is True
+    assert receipt["clerk_frontend_host"] == "clerk.cosmaneura.com"
+    assert set(receipt) == {
+        "build_number",
+        "auth_enabled",
+        "clerk_frontend_host",
+        "environment_marker",
+        "scribe_production_organization_expected",
+    }
+
+
+def test_prepare_stdout_never_receives_secret_derived_material(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SCRIBE_FOUNDER_PRODUCTION_UNLOCK", "1")
+    source = tmp_path / "owner.json"
+    raw = json.dumps(profile_input())
+    assert "pk_live_" in raw
+    source.write_bytes(raw.encode())
+    output = tmp_path / "stdout-check"
+    prepare(source, output, enable_clients=True, i_am_john_unlocking_production=True)
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert "pk_" not in combined and "sk_" not in combined
+    assert "publishable" not in combined.lower()
+    assert "build_receipt" not in combined
+    assert "pk_live_" not in combined
+    assert (output / "build-receipt.json").is_file()
+    assert "pk_" not in (output / "build-receipt.json").read_text()
+
+
+def test_prepare_receipt_build_number_follows_ios_cfbundleversion(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBE_FOUNDER_PRODUCTION_UNLOCK", "1")
+    import prepare_production_profiles as module
+
+    real_project = module.project
+
+    def project_with_build(value, *, enable_clients=False):
+        profiles = real_project(value, enable_clients=enable_clients)
+        profiles["ios"]["CFBundleVersion"] = "17"
+        return profiles
+
+    monkeypatch.setattr(module, "project", project_with_build)
+    source = tmp_path / "owner.json"
+    source.write_bytes(json.dumps(profile_input()).encode())
+    output = tmp_path / "build-number-check"
+    module.prepare(source, output, enable_clients=True, i_am_john_unlocking_production=True)
+    ios = plistlib.loads((output / "ios-info-fragment.plist").read_bytes())
+    receipt = json.loads((output / "build-receipt.json").read_text())
+    assert ios["CFBundleVersion"] == "17"
+    assert receipt["build_number"] == "17"
 
 
 def test_owner_projection_rejects_staging_key_and_active_input():

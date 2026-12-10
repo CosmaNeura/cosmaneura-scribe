@@ -66,6 +66,16 @@ public enum NativeAuthPayload {
             }
             return payload
         } ?? NSNull()
-        return ["phase": state.phase.rawValue, "revision": state.revision, "identity": identity]
+        var value: [String: Any] = [
+            "phase": state.phase.rawValue, "revision": state.revision, "identity": identity,
+        ]
+        // Non-secret recovery code only; never keys, tokens, or Clerk secrets.
+        if let reasonCode = state.reasonCode, reasonCode.unicodeScalars.allSatisfy({
+            ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "_"
+        }), reasonCode.count <= 40, reasonCode.hasPrefix("signin_") || reasonCode.hasPrefix("signout_")
+            || reasonCode.hasPrefix("start_") || reasonCode.hasPrefix("action_") {
+            value["reasonCode"] = reasonCode
+        }
+        return value
     }
 }

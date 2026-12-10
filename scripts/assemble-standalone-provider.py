@@ -11,9 +11,11 @@ import hashlib
 import importlib.util
 import json
 import plistlib
+import re
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "standalone-provider"))
 from packaging_guard import (  # noqa: E402
@@ -24,6 +26,59 @@ from packaging_guard import (  # noqa: E402
     refuse_live_payload,
     require_founder_unlock,
 )
+
+
+def clerk_frontend_host(origin: str) -> str:
+    host = urlparse(origin).hostname
+    if not isinstance(host, str) or not host:
+        raise ValueError("provider_build_receipt_unavailable")
+    return host
+
+
+def nonsecret_build_receipt(
+    *,
+    build_number: str,
+    auth_enabled: bool,
+    frontend_origin: str,
+    core_origin: str,
+    scribe_production_organization_expected: bool,
+) -> dict[str, object]:
+    if not re.fullmatch(r"\d{1,10}", build_number):
+        raise ValueError("provider_build_receipt_unavailable")
+    return {
+        "build_number": build_number,
+        "auth_enabled": bool(auth_enabled),
+        "clerk_frontend_host": clerk_frontend_host(frontend_origin),
+        "environment_marker": environment_marker(core_origin),
+        "scribe_production_organization_expected": bool(
+            scribe_production_organization_expected
+        ),
+    }
+
+
+def stamp_renderer_diagnostics(
+    www: Path, *, build_number: str, marker: str, display_name: str
+) -> None:
+    """Stamp non-secret build/S/P meta tags into packaged provider HTML."""
+    for path in sorted(www.rglob("*.html")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "scribe-build-number" in text:
+            continue
+        meta = (
+            f'<meta name="scribe-build-number" content="{build_number}">'
+            f'<meta name="scribe-environment-marker" content="{marker}">'
+            f'<meta name="scribe-bundle-display-name" content="{display_name}">'
+        )
+        if "<head>" in text:
+            path.write_text(text.replace("<head>", "<head>" + meta, 1), encoding="utf-8")
+        elif "<head " in text.lower():
+            # Keep packaging deterministic when the head tag already has attributes.
+            lowered = text.lower()
+            start = lowered.index("<head")
+            end = text.index(">", start) + 1
+            path.write_text(text[:end] + meta + text[end:], encoding="utf-8")
 
 
 def digest(path: Path) -> str:
@@ -177,8 +232,27 @@ def assemble(args: argparse.Namespace, *, production_entry: bool = False) -> Non
         }
     )
     marker = environment_marker(package_profile["coreOrigin"])
+    build_number = str(profile.get("CFBundleVersion") or "1")
+    if not re.fullmatch(r"\d{1,10}", build_number):
+        build_number = "1"
+    profile["CFBundleVersion"] = build_number
     profile["CFBundleDisplayName"] = "Scribe " + marker
     profile["UIBackgroundModes"] = sorted(set(profile.get("UIBackgroundModes", []) + ["audio"]))
+    # Receipt uses the sealed profile's configured frontendOrigin and Core
+    # origin — never publishableKey / secret fields — and is file-only.
+    auth_settings = profile.get("CosmasNativeAuth", {})
+    if not isinstance(auth_settings, dict):
+        raise ValueError("Expected CosmasNativeAuth in the sealed iOS profile")
+    frontend_origin = auth_settings.get("frontendOrigin")
+    if not isinstance(frontend_origin, str):
+        raise ValueError("Expected CosmasNativeAuth.frontendOrigin in the sealed iOS profile")
+    build_receipt = nonsecret_build_receipt(
+        build_number=build_number,
+        auth_enabled=bool(projected["desktop"]["enabled"]) if projected else False,
+        frontend_origin=frontend_origin,
+        core_origin=str(package_profile["coreOrigin"]),
+        scribe_production_organization_expected=bool(projected),
+    )
     if not projected:
         # Native staging settings deliberately have no independently selectable origin.
         profile["ScribeProviderApplication"] = {"enabled": False, "uploadOrigins": []}
@@ -254,7 +328,14 @@ def assemble(args: argparse.Namespace, *, production_entry: bool = False) -> Non
     (desktop / "provider-profile.json").write_text(json.dumps(package_profile, indent=2) + "\n")
     ios = output / "ios"
     shutil.copytree(args.ios_renderer, ios / "www")
+    stamp_renderer_diagnostics(
+        ios / "www",
+        build_number=build_number,
+        marker=marker,
+        display_name=str(profile["CFBundleDisplayName"]),
+    )
     (ios / "StandaloneBuildProfile.plist").write_bytes(plistlib.dumps(profile, sort_keys=True))
+    (output / "build-receipt.json").write_text(json.dumps(build_receipt, indent=2) + "\n")
     files = {
         p.relative_to(output).as_posix(): digest(p)
         for p in sorted(output.rglob("*"))

@@ -26,6 +26,6 @@ let package = Package(
             .product(name: "CosmaneuraScribeCapacitorSecureQueue", package: "secure-queue",
                 condition: .when(platforms: [.iOS])),
         ], path: "Bridge"),
-
+        .testTarget(name: "CosmasNativeAuthTests", dependencies: ["CosmasNativeAuth"]),
     ]
 )
