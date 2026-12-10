@@ -24,7 +24,9 @@ import Testing
     let system = PreparationSystem(permission: permission)
     let preparation = MicrophoneAccessPreparation(system: system)
     let opened = try preparation.begin(requireIdle: {})
-    #expect(opened["status"] as? String == (permission == .unavailable ? "unavailable" : "permission_required"))
+    let expected = permission == .unavailable ? "unavailable"
+      : permission == .notDetermined ? "permission_prompt" : "permission_required"
+    #expect(opened["status"] as? String == expected)
     #expect(opened["microphone"] is NSNull)
     #expect(system.requests == 0)
     #expect(system.catalogueConfigurations == 0)

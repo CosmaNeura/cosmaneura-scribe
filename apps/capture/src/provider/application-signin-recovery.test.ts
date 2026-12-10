@@ -113,7 +113,7 @@ describe("readProviderBuildDiagnostics", () => {
         return values[selector] ? { getAttribute: () => values[selector] } : null;
       },
     };
-    expect(readProviderBuildDiagnostics(doc as never)).toEqual({ build: "99", marker: "P" });
+    expect(readProviderBuildDiagnostics(doc as never)).toEqual({ build: "99", marker: "P", displayName: "Scribe P" });
   });
 });
 
@@ -184,8 +184,10 @@ describe("sign-in recovery screens", () => {
     click(root, "sign-out");
     await settle();
     expect(root.querySelector("[data-session-title]").textContent).toBe("Sign-out needs attention");
-    expect(root.querySelector("[data-session-message]").textContent).toContain("Sign-out could not be confirmed");
+    expect(root.querySelector("[data-session-message]").textContent).toContain("Check your connection");
+    expect(root.querySelector("[data-session-message]").textContent).toContain("Saved recordings are kept");
     expect(root.querySelector("[data-session-recovery]").innerHTML).toContain("Start over");
+    expect(root.querySelector("[data-session-recovery]").innerHTML).toContain("Stay signed in");
     expect(root.querySelector("[data-session-diagnostics]").textContent).toContain("signout_unconfirmed");
   });
 

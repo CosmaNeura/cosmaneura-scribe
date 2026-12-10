@@ -75,7 +75,9 @@ public struct AppleAudioInputDevice: Equatable, Sendable {
     // catalogue while inactive; leave selection empty and validate the default
     // only inside the authorized recorder, never activate to populate this list.
     let status = permission == .granted ? "ready"
-      : permission == .unavailable ? "unavailable" : "permission_required"
+      : permission == .unavailable ? "unavailable"
+      : permission == .notDetermined ? "permission_prompt"
+      : "permission_required"
     return ["version": 1, "status": status, "inputDevices": devices.map(\.object),
       "selectedInputId": preferredInputID as Any? ?? NSNull(), "microphone": NSNull()]
   }

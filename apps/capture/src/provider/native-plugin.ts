@@ -10,6 +10,8 @@ export interface ProviderSessionState {
   /** Optional ready-account correlation metadata; never an authorization grant. */
   readonly accountIdentitySHA256?: string;
   readonly providerDisplayName?: string;
+  /** Optional account email for hand-off screens; never an authorization grant. */
+  readonly providerEmail?: string;
   /** Non-secret recovery code for auth fault screens; never a token or key. */
   readonly reasonCode?: string;
   readonly recordingSignInPreparationVersion?: 1;

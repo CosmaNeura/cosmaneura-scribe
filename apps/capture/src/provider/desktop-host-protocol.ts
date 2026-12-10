@@ -45,10 +45,15 @@ export function sessionState(value: unknown): ProviderSessionState {
   const state = object(value);
   if (typeof state.phase !== "string" || !["disabled", "loading", "signedOut", "signingIn", "ready", "signOutPending", "unavailable"].includes(state.phase)) throw unavailable();
   const name = state.phase === "ready" ? speakerNameSuggestion(state.providerDisplayName) : undefined;
+  const email = state.phase === "ready" && typeof state.providerEmail === "string"
+    && state.providerEmail.length >= 3 && state.providerEmail.length <= 320
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(state.providerEmail.trim())
+    ? state.providerEmail.trim() : undefined;
   return { phase: state.phase as ProviderSessionState["phase"], revision: uuid(state.revision),
     ...(state.phase === "ready" && typeof state.accountIdentitySHA256 === "string"
       && /^[a-f0-9]{64}$/u.test(state.accountIdentitySHA256) ? { accountIdentitySHA256: state.accountIdentitySHA256 } : {}),
     ...(name !== undefined ? { providerDisplayName: name } : {}),
+    ...(email !== undefined ? { providerEmail: email } : {}),
     ...(state.phase === "ready" && state.recordingSignInPreparationVersion === 1 ? { recordingSignInPreparationVersion: 1 as const } : {}),
     ...(state.phase === "ready" && state.desktopSourcePreparationVersion === 1 ? { desktopSourcePreparationVersion: 1 as const } : {}) };
 }

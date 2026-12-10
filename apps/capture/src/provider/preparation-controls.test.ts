@@ -93,8 +93,8 @@ describe("compact audio-free recording setup", () => {
     expect(f.requestAccess).not.toHaveBeenCalled();
   });
   it("permission checks and late readiness cannot replay a checked attestation", async () => {
-    const consent = vi.fn(); const f = fixture(true, { ...readyIOS, status: "permission_required" }, undefined, consent);
-    await vi.waitFor(() => expect(f.controls.snapshot()?.status).toBe("permission_required"));
+    const consent = vi.fn(); const f = fixture(true, { ...readyIOS, status: "permission_prompt" }, undefined, consent);
+    await vi.waitFor(() => expect(f.controls.snapshot()?.status).toBe("permission_prompt"));
     f.root.node('[name="consent"]').checked = true; f.root.emit("change", '[name="consent"]');
     f.root.emit("click", "[data-preflight-access]"); await vi.waitFor(() => expect(f.controls.ready()).toBe(true));
     expect(consent).not.toHaveBeenCalled(); await f.controls.close();
@@ -117,13 +117,14 @@ describe("compact audio-free recording setup", () => {
     expect(f.requestAccess).not.toHaveBeenCalled();
   });
   it("keeps required microphone access direct and grants no consent while checking it", async () => {
-    const f = fixture(true, { ...readyIOS, status: "permission_required" });
+    const f = fixture(true, { ...readyIOS, status: "permission_prompt" }, undefined, undefined, undefined, "Pilot Capture S");
     await vi.waitFor(() => expect(f.root.node("[data-preflight-required-access]").hidden).toBe(false));
     expect(f.controls.ready()).toBe(false);
     expect(f.root.node("[data-preflight-access-optional]").hidden).toBe(true);
-    expect(f.root.node("[data-preflight-repair-steps]").children.map(child => child.textContent)).toEqual([
-      "Open Settings on this iPhone.", "Allow Microphone access for Scribe.", "Return to Scribe, then choose Check recording access.",
-    ]);
+    expect(f.root.node("[data-preflight-access]").textContent).toBe("Allow microphone");
+    expect(f.root.node("[data-preflight-access-help]").textContent).toContain("Pilot Capture S");
+    expect(f.root.node("[data-preflight-access-help]").textContent).not.toContain("Connect a microphone");
+    expect(f.root.node("[data-preflight-repair-steps]").children).toHaveLength(0);
     expect(f.requestAccess).not.toHaveBeenCalled();
     f.root.emit("click", "[data-preflight-access]");
     await vi.waitFor(() => expect(f.root.node("[data-preflight-required-access]").hidden).toBe(true));
@@ -131,6 +132,20 @@ describe("compact audio-free recording setup", () => {
     expect(f.root.node('[name="consent"]').checked).toBe(false);
     expect(f.root.node('[data-workspace-action="prepare"]').disabled).toBe(true);
     await vi.waitFor(() => expect(f.root.focused === f.root.node('[name="consent"]')).toBe(true));
+  });
+  it("shows Open Settings for a denied iPhone microphone without Connect a microphone", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    const f = fixture(true, { ...readyIOS, status: "permission_required" }, undefined, undefined, undefined, "Pilot Capture S");
+    await vi.waitFor(() => expect(f.root.node("[data-preflight-access]").textContent).toBe("Open Settings"));
+    expect(f.root.node("[data-preflight-access-help]").textContent).toContain("Pilot Capture S");
+    expect(f.root.node("[data-preflight-access-help]").textContent).not.toContain("Connect a microphone");
+    expect(f.root.node("[data-preflight-repair-steps]").children.map(child => child.textContent)).toEqual([
+      "Open Settings on this iPhone.", "Allow Microphone access for Pilot Capture S.", "Return to Pilot Capture S, then continue.",
+    ]);
+    f.root.emit("click", "[data-preflight-access]");
+    expect(f.requestAccess).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalled();
   });
   it("retains every manual window and keeps a selected call compact", async () => {
     const f = fixture(false, readyMac);
@@ -156,7 +171,7 @@ describe("compact audio-free recording setup", () => {
     expect(f.root.node("[data-preflight-required-access]").hidden).toBe(false);
     expect(f.root.node("[data-preflight-repair-steps]").children.map(child => child.textContent)).toEqual([
       "Open System Settings → Privacy & Security → Screen Recording.", "Allow Scribe Desktop. If it is already on, turn it off and on.",
-      "Reopen Scribe if macOS asks, then choose Check recording access.",
+      "Reopen Scribe Desktop if macOS asks, then choose Check recording access.",
     ]);
     f.root.node('[name="consent"]').checked = true; f.root.emit("change", '[name="consent"]');
     expect(f.root.node('[data-workspace-action="prepare"]').disabled).toBe(true);
@@ -168,7 +183,7 @@ describe("compact audio-free recording setup", () => {
     await vi.waitFor(() => expect(f.root.node("[data-preflight-verdict]").textContent).toBe("Screen Recording access is needed."));
     expect(f.root.node("[data-preflight-repair-steps]").children.map(child => child.textContent)).toEqual([
       "Open System Settings → Privacy & Security → Screen Recording.", "Allow Cosmas Scribe. If it is already on, turn it off and on.",
-      "Reopen Scribe if macOS asks, then choose Check recording access.",
+      "Reopen Cosmas Scribe if macOS asks, then choose Check recording access.",
     ]);
   });
   it("keeps Start disabled after a failed optional check until a successful recheck", async () => {

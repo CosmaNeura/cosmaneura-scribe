@@ -32,7 +32,8 @@ export async function openIOSAudioPreflight(signal: AbortSignal,
   const publish = (value: unknown, observed: number): void => {
     visibleCurrent(); if (observed !== generation) throw unavailable();
     snapshot = parseIOSAudioPreflight(value);
-    if (snapshot.status === "ready" || snapshot.status === "permission_required") recoveryAttempted = false;
+    if (snapshot.status === "ready" || snapshot.status === "permission_prompt"
+      || snapshot.status === "permission_required") recoveryAttempted = false;
     notify();
   };
   // Serialize native metadata work, including reads. Invalid queued work never
@@ -102,7 +103,9 @@ export async function openIOSAudioPreflight(signal: AbortSignal,
           value = await read(() => plugin.beginMicrophoneCheck()); fresh();
         }
         const status = parseIOSAudioPreflight(value).status;
-        if (status === "ready" || status === "permission_required") { publish(value, observed); return true; }
+        if (status === "ready" || status === "permission_prompt" || status === "permission_required") {
+          publish(value, observed); return true;
+        }
       } catch (error) {
         if (!nativePreparationFailed(error)) return false;
       } finally { clearTimeout(delay); }
@@ -165,7 +168,7 @@ export function parseAudioInputDevices(value: unknown): readonly AudioInputDevic
 }
 export function parseIOSAudioPreflight(value: unknown): AudioPreflightSnapshot {
   const data = exact(value, ["version", "status", "inputDevices", "selectedInputId", "microphone"]);
-  if (data.version !== 1 || !["checking", "ready", "permission_required", "unavailable"].includes(String(data.status))) throw unavailable();
+  if (data.version !== 1 || !["checking", "ready", "permission_prompt", "permission_required", "unavailable"].includes(String(data.status))) throw unavailable();
   const inputDevices = parseAudioInputDevices(data.inputDevices);
   // Preparation selects a next-start UID without activating the input. The
   // `current` flags still describe the actual route; capture validates it later.

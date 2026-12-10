@@ -82,7 +82,10 @@ describe("first-launch session recovery copy", () => {
 
   it("keeps Session unavailable without Sign in when state is null with a notice", async () => {
     const { root } = await fixture(null, "The native session is unavailable. Reopen Scribe to try again.");
-    expect(root.querySelector("[data-session-title]").textContent).toBe("Session unavailable");
+    await vi.waitFor(() => {
+      expect(root.querySelector("[data-session-title]").textContent).toBe("Session unavailable");
+    });
+    expect(root.querySelector("[data-session-message]").textContent).toContain("Your recording so far is saved.");
     expect(root.querySelector("[data-session-recovery]").innerHTML).not.toContain('data-session-action="sign-in"');
     expect(root.querySelector("[data-session-recovery]").innerHTML).toContain("Try again");
   });
@@ -121,25 +124,32 @@ describe("first-launch session recovery copy", () => {
     expect(signIn).not.toHaveBeenCalled();
   });
 
-  it("restores usable controls after a stalled check and ignores its late ready result", async () => {
+  it("restores usable controls after stalled checks exhaust retries and ignores late ready results", async () => {
     vi.useFakeTimers();
     const { root, host, order, signIn } = await fixture("unavailable");
-    let reply!: (value: ProviderSessionState) => void;
-    const stalled = new Promise<ProviderSessionState>(resolve => { reply = resolve; });
-    const getState = vi.spyOn(host.session, "getState").mockReturnValueOnce(stalled);
+    const replies: Array<(value: ProviderSessionState) => void> = [];
+    const getState = vi.spyOn(host.session, "getState").mockImplementation(() => new Promise<ProviderSessionState>(resolve => {
+      replies.push(resolve);
+    }));
     click(root, "check");
     const controls = root.querySelector("[data-session-recovery]");
     expect(controls.innerHTML).toContain('data-session-action="check" disabled');
     await vi.advanceTimersByTimeAsync(4_000);
+    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(root.querySelector("[data-session-message]").textContent).toContain("timed out");
+    expect(root.querySelector("[data-session-message]").textContent).toContain("Your recording so far is saved.");
     expect(controls.innerHTML).not.toContain('data-session-action="check" disabled');
     expect(controls.innerHTML).toContain('data-session-action="sign-in"');
+    expect(getState.mock.calls.length).toBeGreaterThanOrEqual(3);
 
-    reply({ phase: "ready", revision: crypto.randomUUID() });
+    for (const reply of replies) reply({ phase: "ready", revision: crypto.randomUUID() });
     await settle();
     expect(root.querySelector("[data-session-title]").textContent).toBe("Session unavailable");
     expect(order).toEqual([]);
-    expect(getState).toHaveBeenCalledOnce();
+    getState.mockRestore();
     click(root, "sign-in");
     await settle();
     expect(signIn).toHaveBeenCalledOnce();

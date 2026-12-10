@@ -313,6 +313,9 @@ import ScribeStorePipe
         if let name = auth.providerDisplayName(expectedRevision: value.revision) {
             payload["providerDisplayName"] = name
         }
+        if let email = auth.providerEmail(expectedRevision: value.revision) {
+            payload["providerEmail"] = email
+        }
         return payload
     }
     private func write(_ value: [String: Any]) {

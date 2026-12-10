@@ -48,6 +48,11 @@ import Foundation
         return NativeProviderDisplayName.joined(firstName: user.firstName, lastName: user.lastName)
     }
 
+    public var providerEmail: String? {
+        guard let current = identity, let user = clerk.user, user.id == current.userID else { return nil }
+        return user.primaryEmailAddress?.emailAddress
+    }
+
     public func signIn() async throws {
         let session = try await clerk.auth.startHostedAuth(
             redirectUrl: configuration.callbackURL, prefersEphemeralWebBrowserSession: true

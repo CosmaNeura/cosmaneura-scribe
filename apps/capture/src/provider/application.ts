@@ -14,6 +14,7 @@ import {
 } from "./account-self-delete";
 import { mountAccountSelfDeleteDialog } from "./account-self-delete-dialog";
 import { purgeLocalClinicalWithFlowDatabases } from "./purge-local-clinical";
+import { providerBuildLine, providerSupportHelpLink } from "./provider-support";
 
 export type { ProviderSessionState } from "./native-plugin";
 export interface ProviderApplicationHost {
@@ -47,24 +48,39 @@ interface Scope {
 }
 
 const sessionReadTimeoutMs = 4_000;
+const sessionReadRetries = 2;
+const sessionReadBackoffMs = [250, 500] as const;
+const busyEscapeAfterMs = 20_000;
 
 /** Non-secret package stamp from assemble-time meta tags / display name. */
-export function readProviderBuildDiagnostics(doc: ParentNode | Document = document): {
-  readonly build: string; readonly marker: string;
+export function readProviderBuildDiagnostics(doc?: ParentNode | Document | null): {
+  readonly build: string; readonly marker: string; readonly displayName: string;
 } {
+  const source = doc ?? (globalThis as { document?: Document }).document ?? null;
   const attr = (name: string): string =>
-    doc.querySelector(`meta[name="${name}"]`)?.getAttribute("content")?.trim() ?? "";
+    source && "querySelector" in source
+      ? source.querySelector(`meta[name="${name}"]`)?.getAttribute("content")?.trim() ?? ""
+      : "";
   const build = attr("scribe-build-number");
   const marker = attr("scribe-environment-marker");
   const display = attr("scribe-bundle-display-name")
-    || (doc instanceof Document ? doc.title : "")
+    || (source && "title" in source && typeof source.title === "string" ? source.title : "")
     || "";
   const fromDisplay = /\b([SP])\b/u.exec(display)?.[1];
   return {
     build: /^\d{1,10}$/u.test(build) ? build : "—",
     marker: marker === "S" || marker === "P" ? marker
       : fromDisplay === "S" || fromDisplay === "P" ? fromDisplay : "—",
+    displayName: display || "Scribe",
   };
+}
+
+/** Accept only the account's own non-secret email for hand-off screens. */
+export function providerSessionEmail(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const email = value.trim();
+  if (email.length < 3 || email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) return undefined;
+  return email;
 }
 
 /** Own the standalone app's visible session and complete provider workspace.
@@ -88,6 +104,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
   let cancellationCheck: AbortController | undefined;
   let notice = "", polling: Promise<void> | undefined, disposal: Promise<void> | undefined;
   let checkingSession = false;
+  let busyEscape = false, busyEscapeTimer: ReturnType<typeof setTimeout> | undefined;
   let setup: ProviderSetup | undefined, setupAbort: AbortController | undefined;
   let activationAttemptedRevision: string | null = null, practiceHandoffRevision: string | null = null;
   let practiceReturned = false;
@@ -116,13 +133,20 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     workflow.dispatchEvent(new Event("scribe-open-recording"));
   };
   const requestRecordingOpen = (): void => { recordingOpenPending = true; flushRecordingOpen(); };
-  const button = (action: string, label: string): string => `<button data-session-action="${action}"${(action === "sign-out" || action === "start-over" ? signingOut : busy) ? " disabled" : ""}>${label}</button>`;
+  const controlsLocked = (): boolean => (busy && !busyEscape) || signingOut;
+  const button = (action: string, label: string): string => {
+    const lockSignOut = action === "sign-out" || action === "start-over" ? signingOut
+      : action === "cancel-busy" || action === "stay-signed-in" ? false
+      : controlsLocked();
+    return `<button data-session-action="${action}"${lockSignOut ? " disabled" : ""}>${label}</button>`;
+  };
+  const helpFooter = (): string => providerSupportHelpLink();
   const preClerkNotice = (code: string): string => {
     if (code === "signin_keychain_write") {
       return "Sign-in couldn't secure this device. Sign in again, or reinstall if it keeps failing.";
     }
     if (code === "signin_config_invalid") {
-      return "Sign-in isn't configured on this build. Contact support with the code below.";
+      return "Sign-in isn't configured on this build. Get help with the code below.";
     }
     if (code === "signin_browser_unopened") {
       return "The sign-in window didn't open. Sign in again.";
@@ -136,27 +160,46 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     code === "signin_keychain_write" || code === "signin_config_invalid"
     || code === "signin_browser_unopened" || code === "signin_pre_callback_timeout"
     || code === "signin_unfinished";
-  const showDiagnostics = (code: string): void => {
+  const showDiagnostics = (code?: string): void => {
     if (!diagnostics) return;
     const { build, marker } = readProviderBuildDiagnostics();
     diagnostics.hidden = false;
-    diagnostics.textContent = `Build ${build} · ${marker} · ${code}`;
+    diagnostics.textContent = code
+      ? `${providerBuildLine(build, marker)} · ${code}`
+      : providerBuildLine(build, marker);
   };
   const hideDiagnostics = (): void => {
     if (!diagnostics) return;
     diagnostics.hidden = true; diagnostics.textContent = "";
   };
+  const clearBusyEscape = (): void => {
+    busyEscape = false;
+    if (busyEscapeTimer !== undefined) { clearTimeout(busyEscapeTimer); busyEscapeTimer = undefined; }
+  };
+  const armBusyEscape = (): void => {
+    clearBusyEscape();
+    busyEscapeTimer = setTimeout(() => {
+      if (disposed || !busy) return;
+      busyEscape = true;
+      render();
+    }, busyEscapeAfterMs);
+  };
+  const signedInAsLine = (): string => {
+    const email = providerSessionEmail(state?.providerEmail);
+    return email ? `Signed in as ${email}.` : state?.providerDisplayName
+      ? `Signed in as ${state.providerDisplayName}.` : "Signed in.";
+  };
   const render = (): void => {
     if (disposed) return;
     const phase = state?.phase ?? (notice ? "unavailable" : "loading");
     const shown: Record<ProviderSessionPhase, [string, string]> = {
-      disabled: ["Setup required", "This installation is not ready for sign-in. Contact support if you need help."],
+      disabled: ["Setup required", "This installation is not ready for sign-in. Get help if you need assistance."],
       loading: ["Opening Scribe", "Checking your secure session…"],
       signedOut: ["Be present. Leave with your note.", "Scribe records with consent and helps you prepare a visit note for review in the CosmaNeura dashboard."],
       signingIn: ["Complete sign-in", "Finish signing in using the secure sign-in window."],
       ready: [scope?.unmount && !scope.abort.signal.aborted ? "" : "Your workspace", ""],
-      signOutPending: ["Sign-out needs attention", "Your workspace is closed. Retry sign-out to finish."],
-      unavailable: ["Session unavailable", "Scribe could not open your session. Try again, or quit and reopen Scribe."],
+      signOutPending: ["Sign-out needs attention", "Check your connection. Start over clears this device. Saved recordings are kept."],
+      unavailable: ["Session unavailable", "Scribe could not open your session. Try again, or quit and reopen Scribe. Your recording so far is saved."],
     };
     [title.textContent, message.textContent] = shown[phase];
     if (notice) {
@@ -174,7 +217,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
           ? "Your session has expired. You are signed out."
           : "This account no longer has access. You are signed out.";
     }
-    actions.innerHTML = phase === "ready" ? `<details class="provider-account-menu"><summary>Account</summary><div class="provider-account-panel" role="group" aria-label="Account options">${button("sign-out", "Sign out")}${host.accountSelfDelete ? button("delete-account", "Delete account") : ""}<p data-provider-name></p>${host.cancellation ? button("cancel-scribe", cancellationReceipt ? "Cancellation status" : "Cancel Scribe access") : ""}<a href="mailto:dev@cosmaneura.com">Get help</a></div></details>`
+    actions.innerHTML = phase === "ready" ? `<details class="provider-account-menu"><summary>Account</summary><div class="provider-account-panel" role="group" aria-label="Account options">${button("sign-out", "Sign out")}${host.accountSelfDelete ? button("delete-account", "Delete account") : ""}<p data-provider-name></p>${host.cancellation ? button("cancel-scribe", cancellationReceipt ? "Cancellation status" : "Cancel Scribe access") : ""}${helpFooter()}</div></details>`
       : phase === "signingIn" ? button("sign-out", "Sign out") : "";
     const providerName = actions.querySelector<HTMLElement>("[data-provider-name]"); if (providerName) providerName.textContent = state?.providerDisplayName ?? "Your account";
     recovery.innerHTML = "";
@@ -198,38 +241,50 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         + button("check-cancellation", "Refresh access status");
     } else if ((logoutPending || phase === "signOutPending") && !isPreClerkReason(reasonCode)) {
       title.textContent = "Sign-out needs attention";
-      message.textContent = notice || "Your workspace is closed. Start over to clear this device and sign in again.";
-      recovery.innerHTML = button("start-over", "Start over");
+      message.textContent = notice
+        || "Check your connection. Start over clears this device. Saved recordings are kept.";
+      recovery.innerHTML = button("start-over", "Start over") + button("stay-signed-in", "Stay signed in") + helpFooter();
     } else if (phase === "ready" && setup) {
       title.textContent = setup === "practice" ? "Complete practice setup" : "Finish Scribe activation";
-      if (!notice) message.textContent = setup === "practice"
-        ? "Use the same account to join or create your practice and complete setup. Recording stays closed until access is confirmed."
-        : "Your practice is ready. Complete activation to open Scribe. Recording stays closed until access is confirmed.";
-      recovery.innerHTML = setup === "practice"
-        ? (host.openPracticeSetup ? button("practice-setup", "Complete practice setup") : "") + button("open", "Check access")
-        : (host.activateScribe ? button("activate", "Retry activation") : button("open", "Check access"));
+      if (!notice) message.textContent = `${signedInAsLine()} ${setup === "practice"
+        ? "Practice membership is still missing. Join or create your practice, then choose Check access. Recording stays closed until access is confirmed."
+        : "Scribe activation is still missing. Complete activation, then choose Check access. Recording stays closed until access is confirmed."}`;
+      recovery.innerHTML = `<p data-session-account>${signedInAsLine()}</p>`
+        + button("sign-out", "Use a different account")
+        + (setup === "practice"
+          ? (host.openPracticeSetup ? button("practice-setup", "Complete practice setup") : "") + button("open", "Check access")
+          : (host.activateScribe ? button("activate", "Retry activation") : button("open", "Check access")))
+        + helpFooter();
     } else if (phase === "signedOut") {
-      recovery.innerHTML = button("sign-in", signInAgain || reasonCode === "signin_unfinished" ? "Sign in again" : "Sign in");
+      recovery.innerHTML = button("sign-in", signInAgain || reasonCode === "signin_unfinished" ? "Sign in again" : "Sign in") + helpFooter();
     } else if (phase === "unavailable" && state?.phase === "unavailable") {
-      recovery.innerHTML = button("check", "Try again") + button("sign-in", "Sign in") + button("sign-out", "Sign out");
-    } else if (phase === "unavailable") recovery.innerHTML = button("check", "Try again");
-    else if (phase === "disabled") recovery.innerHTML = button("check", "Try again");
+      recovery.innerHTML = button("check", "Try again") + button("sign-in", "Sign in") + button("sign-out", "Sign out") + helpFooter();
+    } else if (phase === "unavailable") recovery.innerHTML = button("check", "Try again") + helpFooter();
+    else if (phase === "disabled") recovery.innerHTML = button("check", "Try again") + helpFooter();
     else if (phase === "ready" && (!scope || scope.abort.signal.aborted)) {
       if (host.cancellation && cancellationCheckedRevision !== state?.revision) {
         title.textContent = "Check Scribe access";
-        if (!notice) message.textContent = "Checking whether recording or read-only access is available for your account.";
-        recovery.innerHTML = button("open", "Check access");
+        if (!notice) message.textContent = `${signedInAsLine()} Checking whether recording or read-only access is available for your account.`;
+        recovery.innerHTML = `<p data-session-account>${signedInAsLine()}</p>`
+          + button("sign-out", "Use a different account") + button("open", "Check access") + helpFooter();
       } else recovery.innerHTML = button("open", "Open workspace");
     }
     if (checkingSession && !logoutPending && !stopUnconfirmed
       && (phase === "unavailable" || phase === "disabled" || phase === "loading")) {
       message.textContent = "Checking your secure session…";
     }
+    if (busy && busyEscape && !logoutPending && !stopUnconfirmed) {
+      recovery.innerHTML += button("cancel-busy", "Cancel");
+    }
     if (reasonCode && (notice || logoutPending || phase === "signOutPending" || phase === "unavailable"
-      || phase === "disabled" || (phase === "signedOut" && signInAgain))) {
+      || phase === "disabled" || (phase === "signedOut" && signInAgain) || (phase === "ready" && !!setup))) {
       showDiagnostics(reasonCode);
+    } else if (phase === "disabled" || phase === "unavailable" || phase === "signedOut"
+      || ((logoutPending || phase === "signOutPending") && !isPreClerkReason(reasonCode))
+      || (phase === "ready" && !!setup)) {
+      showDiagnostics();
     } else hideDiagnostics();
-    root.setAttribute("aria-busy", String(busy));
+    root.setAttribute("aria-busy", String(busy && !busyEscape));
   };
   const invalidate = (): void => {
     scope?.abort.abort();
@@ -276,8 +331,10 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     cancellationCheckedRevision = null; cancellationReceipt = null;
     const nativeReason = typeof value.reasonCode === "string"
       && /^signin_[a-z0-9_]{1,40}$/u.test(value.reasonCode) ? value.reasonCode : "";
+    const email = providerSessionEmail(value.providerEmail);
     state = { phase: value.phase, revision: value.revision,
       ...(typeof value.providerDisplayName === "string" && value.providerDisplayName.length <= 200 ? { providerDisplayName: value.providerDisplayName } : {}),
+      ...(email ? { providerEmail: email } : {}),
       ...(nativeReason ? { reasonCode: nativeReason } : {}) };
     if (value.phase === "signedOut" && !accountDeleteInFlight) logoutPending = false;
     if (value.phase === "signOutPending" && !isPreClerkReason(nativeReason || reasonCode)) logoutPending = true;
@@ -304,35 +361,56 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         : "";
     render();
   };
+  const readOnce = async (): Promise<{ value?: ProviderSessionState; timedOut: boolean; failed: boolean }> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    try {
+      const value = await Promise.race([
+        Promise.resolve().then(() => host.session.getState()),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new Error("provider_session_read_timeout"));
+          }, sessionReadTimeoutMs);
+        }),
+      ]);
+      return { value, timedOut: false, failed: false };
+    } catch {
+      return { timedOut, failed: true };
+    } finally { clearTimeout(timer); }
+  };
   const read = (): Promise<void> => {
     if (disposed) return Promise.resolve();
     return polling ??= (async () => {
       const before = observations;
-      let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
+      let failed = false;
       try {
-        const value = await Promise.race([
-          Promise.resolve().then(() => host.session.getState()),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              timedOut = true;
-              reject(new Error("provider_session_read_timeout"));
-            }, sessionReadTimeoutMs);
-          }),
-        ]);
-        if (!disposed && before === observations) accept(value);
-      } catch {
-        if (!disposed && before === observations) {
+        for (let attempt = 0; attempt <= sessionReadRetries; attempt++) {
+          if (disposed || before !== observations) return;
+          const result = await readOnce();
+          if (!disposed && before === observations && result.value) {
+            accept(result.value);
+            return;
+          }
+          timedOut = result.timedOut;
+          failed = result.failed;
+          if (!failed || attempt === sessionReadRetries || disposed || before !== observations) break;
+          await new Promise<void>(resolve => {
+            setTimeout(resolve, sessionReadBackoffMs[Math.min(attempt, sessionReadBackoffMs.length - 1)]);
+          });
+        }
+        if (!disposed && before === observations && failed) {
           if (!accountDeleteInFlight) { closeDeletionDialog?.(); closeDeletionDialog = undefined; }
           setupAbort?.abort(); setup = undefined; practiceHandoffRevision = null;
           if (state?.phase !== "unavailable") state = null;
           accessClosed = true; invalidate(); closeInBackground();
           notice = timedOut
-            ? "The session check timed out. Try again or reopen Scribe."
-            : "Your secure session could not be checked. Your workspace is closed.";
+            ? "The session check timed out. Try again or reopen Scribe. Your recording so far is saved."
+            : "Your secure session could not be checked. Your workspace is closed. Your recording so far is saved.";
           render();
         }
-      } finally { clearTimeout(timer); polling = undefined; }
+      } finally { polling = undefined; }
     })();
   };
   const checkCancellation = async (): Promise<boolean> => {
@@ -419,16 +497,41 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     flushRecordingOpen();
   };
   const perform = async (action: string): Promise<void> => {
-    if (disposed || (action === "sign-out" || action === "start-over" ? signingOut : busy)) return;
-    operations += 1; busy = true;
+    if (disposed) return;
+    if (action === "cancel-busy") {
+      if (!busyEscape) return;
+      clearBusyEscape();
+      operations = 0; busy = false; checkingSession = false; signingOut = false;
+      notice = "That request was canceled. Your saved recordings are kept.";
+      render();
+      return;
+    }
+    if (action === "sign-out" || action === "start-over" ? signingOut : (busy && !busyEscape)) return;
+    operations += 1; busy = true; armBusyEscape();
     if (action === "sign-out" || action === "start-over") signingOut = true;
     if (action === "check") checkingSession = true;
     notice = "";
     if (action === "sign-in") { signInAgain = false; reasonCode = ""; }
-    else if (action !== "start-over") reasonCode = "";
+    else if (action !== "start-over" && action !== "stay-signed-in") reasonCode = "";
     render();
     try {
-      if (action === "sign-out") {
+      if (action === "stay-signed-in") {
+        // Keep #587's signOutPending fence: never re-sign a different or old user.
+        // Only reopen when the same local session is still ready.
+        logoutPending = false;
+        await read();
+        const current = sessionState();
+        if (current?.phase === "ready") {
+          notice = ""; reasonCode = "";
+          await open();
+        } else if (current?.phase === "signOutPending") {
+          logoutPending = true;
+          notice = "Check your connection. Sign-out is still unfinished. Saved recordings are kept. Start over clears this device.";
+          reasonCode = "signout_unconfirmed";
+        } else {
+          notice = "This session is no longer available locally. Start over or sign in again. Saved recordings are kept.";
+        }
+      } else if (action === "sign-out") {
         setupAbort?.abort(); practiceHandoffRevision = null;
         logoutPending = true;
         accessClosed = true; invalidate();
@@ -440,7 +543,9 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
         const results = await Promise.allSettled([signingOut, closing]);
         if (results[0].status === "fulfilled") {
           if (before === observations) accept(results[0].value);
-        } else notice = "Sign-out could not be confirmed. Check the session and retry sign-out.";
+        } else {
+          notice = "Check your connection. Sign-out could not finish. Saved recordings are kept. Start over clears this device, or stay signed in if this session is still valid locally.";
+        }
         if (results[1].status === "rejected") stopUnconfirmed = true;
         await read();
         if (notice) reasonCode = "signout_unconfirmed";
@@ -539,6 +644,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       }
     } finally {
       operations -= 1; busy = operations > 0;
+      if (!busy) clearBusyEscape();
       if (action === "sign-out" || action === "start-over") signingOut = false;
       if (action === "check") checkingSession = false;
       render();
@@ -550,7 +656,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
     if (!(target instanceof Element)) return;
     const action = target.closest<HTMLButtonElement>("button[data-session-action]")?.dataset.sessionAction;
     if (action === "delete-account") {
-      if (disposed || busy || stopUnconfirmed || logoutPending || state?.phase !== "ready" || !host.accountSelfDelete) return;
+      if (disposed || (busy && !busyEscape) || stopUnconfirmed || logoutPending || state?.phase !== "ready" || !host.accountSelfDelete) return;
       const live = workflow.dataset.providerRecordingActive === "true"
         && workflow.dataset.providerUploadPending !== "true";
       const menu = actions.querySelector<HTMLDetailsElement>(".provider-account-menu");
@@ -666,7 +772,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
   return (): Promise<void> => {
     if (disposal) return disposal;
     disposed = true; setupAbort?.abort(); cancellationCheck?.abort(); cancelDialog?.();
-    closeDeletionDialog?.(); closeDeletionDialog = undefined;
+    closeDeletionDialog?.(); closeDeletionDialog = undefined; clearBusyEscape();
     invalidate(); clearInterval(timer); headerObserver.disconnect();
     root.removeEventListener("click", clicked);
     root.removeEventListener("toggle", accountToggled, true);

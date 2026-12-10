@@ -48,7 +48,8 @@ import { adjacentVisitDay, bindDaySwipe, visitDay, visitIsOnDay, visitRow } from
 /** Product entry for the authorized native/BFF host; default preview never mounts it. */
 export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspaceHost): () => Promise<void> {
   const isIOS = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
-  let disposed = false, generation = 0, busy = false;
+  let disposed = false, generation = 0, busy = false, busyEscape = false;
+  let busyEscapeTimer: ReturnType<typeof setTimeout> | undefined;
   let recordingOpenPending = false;
   let recorderBlocksRefresh = false;
   let recorderUploadPending = false;
@@ -247,15 +248,40 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       syncRecordingActive();
     }
   };
+  const recordingBusyStep = (): boolean => step === "recording status check"
+    || step === "device recording access" || step === "recording admission";
+  const clearBusyEscape = (): void => {
+    busyEscape = false;
+    if (busyEscapeTimer !== undefined) { clearTimeout(busyEscapeTimer); busyEscapeTimer = undefined; }
+  };
+  const showRecorderStopRetry = (): void => {
+    notice.textContent = "We couldn't stop the recording. Try again.";
+    show(`<h1>Recording stop needs attention</h1><p>We couldn't stop the recording. Try again.</p><p>Quit and reopen Scribe if it keeps failing. Your saved work is retained.</p><button data-workspace-action="retry-stop">Try again</button><button data-workspace-action="encounters">Back</button>`);
+  };
   const run = async (action: () => Promise<void>, timingAction?: string): Promise<void> => {
-    if (disposed || busy || host.signal.aborted) return;
-    busy = true; notice.textContent = ""; step = "request";
+    if (disposed || (busy && !busyEscape) || host.signal.aborted) return;
+    busy = true; busyEscape = false; notice.textContent = ""; step = "request";
     updateRefresh();
     root.setAttribute("aria-busy", "true");
     const finishTiming = beginWorkflowTiming(timingAction);
     const started = performance.now();
+    // Do not key this timer on encounter generation: list/open call clearEncounter,
+    // which bumps generation while the same busy request is still in flight.
+    busyEscapeTimer = setTimeout(() => {
+      if (disposed || !busy) return;
+      busyEscape = true;
+      root.setAttribute("aria-busy", "false");
+      updateRefresh();
+      if (!recordingBusyStep()) {
+        activity.hidden = false;
+        activity.innerHTML = `Still working · ${Math.floor((performance.now() - started) / 1000)}s. <button type="button" data-workspace-action="cancel-busy">Cancel</button> <button type="button" data-workspace-action="encounters">Back</button>`;
+      } else {
+        activity.hidden = false;
+        activity.textContent = `Still working · ${Math.floor((performance.now() - started) / 1000)}s. Recording or upload is in progress; Cancel is unavailable so your recording is not interrupted.`;
+      }
+    }, 20_000);
     const activityTimer = setInterval(() => {
-      if (disposed || host.signal.aborted) return;
+      if (disposed || host.signal.aborted || busyEscape) return;
       activity.hidden = !!content.querySelector("cosmaneura-capture");
       activity.textContent = `Working · ${Math.floor((performance.now() - started) / 1000)}s. ${step === "encounter connection"
         ? "Opening this visit." : step === "saved encounter recovery" ? "Restoring saved work."
@@ -274,9 +300,10 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       if (!disposed && !host.signal.aborted) {
         const preparing = content.querySelector<HTMLElement>("[data-recording-preparation-status]");
         if (preparing && !preparing.hidden) preparing.textContent = "Recording has not started. Preparation could not be confirmed; return to Your encounters and reopen this visit.";
-        notice.textContent = error instanceof RecorderStopUnconfirmed
-          ? "Recording stop could not be confirmed. Stop it in the native app before continuing."
-          : error instanceof CaptureDeviceCustodyError
+        if (error instanceof RecorderStopUnconfirmed) {
+          showRecorderStopRetry();
+        } else {
+          notice.textContent = error instanceof CaptureDeviceCustodyError
             ? "This device could not confirm access to the recording key or saved recording state. Your saved work is retained."
           : error instanceof ProviderEncounterRecoveryError
             ? "This existing visit could not be continued for recording. Its saved work remains unchanged."
@@ -289,22 +316,24 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
             : openingRef
               ? "This visit could not be opened. Your saved work is retained. Retry opening the visit."
               : `The ${step} could not be confirmed. Your saved work is retained. Return to Your encounters and reopen this encounter to recover.`;
-        if (error instanceof ProviderEncounterRecoveryError) {
-          showSeparateVisitRecovery(true);
-        } else if (error instanceof CaptureDeviceCustodyError) {
-          showSeparateVisitRecovery();
-        } else if (context && journal.progress?.pendingSave) {
-          showSaveRecovery();
-        } else if (step === "encounter setup" || step === "encounter creation") {
-          show('<h1>Check encounter creation</h1><button data-workspace-action="check-creation">Check and continue</button><button data-workspace-action="encounters">Your encounters</button>');
-        } else if (openingRef) {
-          show(`<h1>Visit could not open</h1><p>Check your connection, then retry opening this visit.</p><button data-workspace-action="open" data-appointment="${escape(openingRef)}">Retry opening visit</button>`);
-        } else if (step === "encounter list") {
-          show('<h1>Today’s patients</h1><button data-workspace-action="encounters">Retry loading patients</button>');
+          if (error instanceof ProviderEncounterRecoveryError) {
+            showSeparateVisitRecovery(true);
+          } else if (error instanceof CaptureDeviceCustodyError) {
+            showSeparateVisitRecovery();
+          } else if (context && journal.progress?.pendingSave) {
+            showSaveRecovery();
+          } else if (step === "encounter setup" || step === "encounter creation") {
+            show('<h1>Check encounter creation</h1><button data-workspace-action="check-creation">Check and continue</button><button data-workspace-action="encounters">Your encounters</button>');
+          } else if (openingRef) {
+            show(`<h1>Visit could not open</h1><p>Check your connection, then retry opening this visit.</p><button data-workspace-action="open" data-appointment="${escape(openingRef)}">Retry opening visit</button>`);
+          } else if (step === "encounter list") {
+            show('<h1>Today’s patients</h1><button data-workspace-action="encounters">Retry loading patients</button>');
+          }
         }
       }
     } finally {
-      clearInterval(activityTimer); activity.hidden = true; activity.textContent = "";
+      clearInterval(activityTimer); clearBusyEscape();
+      activity.hidden = true; activity.textContent = ""; activity.replaceChildren();
       busy = false; root.removeAttribute("aria-busy");
       updateRefresh();
       finishTiming(disposed || host.signal.aborted ? "cancelled" : outcome);
@@ -994,7 +1023,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       signal.addEventListener("abort", () => {
         if (!current(n) || cancelled) return;
         recentStates.delete(ref);
-        void clearEncounter().catch(() => { if (!disposed) notice.textContent = "Recording stop could not be confirmed. Stop it in the native app before continuing."; });
+        void clearEncounter().catch(() => { if (!disposed) showRecorderStopRetry(); });
         notice.textContent = "Encounter access ended. Return to your encounters to continue.";
       }, { once: true });
       step = "saved encounter recovery";
@@ -1118,7 +1147,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       return;
     }
     if (!templates.length) {
-      show('<h1>Your visit note</h1><p>No templates are available. Add one in the CosmaNeura dashboard.</p><button data-workspace-action="review">Review transcript</button><button data-workspace-action="core">Open the dashboard</button>');
+      show('<h1>Your visit note</h1><p>No note templates are available for this account yet.</p><button data-workspace-action="review">Review transcript</button><button data-workspace-action="core">Open the dashboard</button>');
       return;
     }
     const preferred = await preferredNoteTemplate(currentClient, session(), templates);
@@ -1665,6 +1694,21 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       return;
     }
     if (button.dataset.workspaceAction === "cancel-recording-action") { cancelRecordingAction(); return; }
+    if (button.dataset.workspaceAction === "cancel-busy") {
+      if (!busyEscape || recordingBusyStep()) return;
+      cancelOpening?.();
+      generation += 1;
+      clearBusyEscape();
+      busy = false; root.removeAttribute("aria-busy");
+      activity.hidden = true; activity.replaceChildren();
+      notice.textContent = "That request was canceled. Your saved work is retained.";
+      updateRefresh();
+      return;
+    }
+    if (button.dataset.workspaceAction === "retry-stop") {
+      void run(async () => { await clearEncounter(); }, "retry-stop");
+      return;
+    }
     if (button.dataset.workspaceAction === "refresh-visit" && (button.disabled || recorderBlocksRefresh || !context)) return;
     if (button.dataset.workspaceAction === "new-visit" && (button.disabled || button.hidden
       || button !== root.querySelector('[data-workspace-action="new-visit"]') || !canStartSeparateVisit())) return;
@@ -1672,6 +1716,14 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       if (cancelRecordingAction() && busy && button.dataset.workspaceAction === "encounters") {
         leaveAfterRecordingPreparation = true;
         return;
+      }
+      if (busy && busyEscape && button.dataset.workspaceAction === "encounters" && !recordingBusyStep()) {
+        cancelOpening?.();
+        generation += 1;
+        clearBusyEscape();
+        busy = false; root.removeAttribute("aria-busy");
+        activity.hidden = true; activity.replaceChildren();
+        updateRefresh();
       }
     }
     // Only a currently displayed read-only opening can bypass the busy guard.
@@ -1959,7 +2011,15 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       root.replaceChildren();
     }
     disposing = clearEncounter().then(() => { root.replaceChildren(); }).catch(error => {
-      root.textContent = "Recording stop could not be confirmed. Stop it in the native app before continuing.";
+      root.innerHTML = `<p>We couldn't stop the recording. Try again.</p><p>Quit and reopen Scribe if it keeps failing. Your saved work is retained.</p><button data-workspace-action="retry-stop">Try again</button>`;
+      const retry = (event: Event): void => {
+        const target = event.target;
+        if (!(target instanceof Element) || !target.closest('[data-workspace-action="retry-stop"]')) return;
+        root.removeEventListener("click", retry);
+        disposing = null;
+        void dispose().catch(() => undefined);
+      };
+      root.addEventListener("click", retry);
       disposing = null;
       throw error;
     });
