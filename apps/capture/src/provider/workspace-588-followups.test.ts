@@ -133,6 +133,7 @@ describe("CTO-52c #588 follow-ups workspace", () => {
     let submits = 0;
     let completed = 0;
     let stateReads = 0;
+    let firstSubmitAborted: boolean | undefined;
     const setup: ProviderEncounterSetup = {
       state: async (): Promise<EncounterSetupState> => {
         stateReads += 1;
@@ -143,7 +144,10 @@ describe("CTO-52c #588 follow-ups workspace", () => {
         submits += 1;
         if (submits === 1) {
           await new Promise<never>((_resolve, reject) => {
-            const fail = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+            const fail = () => {
+              firstSubmitAborted = signal.aborted;
+              reject(new DOMException("The operation was aborted.", "AbortError"));
+            };
             if (signal.aborted) fail();
             else signal.addEventListener("abort", fail, { once: true });
           });
@@ -195,6 +199,7 @@ describe("CTO-52c #588 follow-ups workspace", () => {
     click(root, "cancel-busy");
     await Promise.resolve();
     await Promise.resolve();
+    expect(firstSubmitAborted).toBe(true);
     expect(completed).toBe(0);
     await vi.waitFor(() => expect(root.attributes.has("aria-busy")).toBe(false));
     click(root, "new-encounter");
@@ -203,5 +208,81 @@ describe("CTO-52c #588 follow-ups workspace", () => {
     await vi.waitFor(() => expect(completed).toBe(1));
     expect(completed).toBe(1);
     expect(submits).toBe(2);
+  });
+
+  it("escape opened during a slow non-recording step does not admit a second action once recording starts", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("Element", Surface);
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
+    const root = new Surface();
+    const scope = { appointmentRef, bindingRef: "scribe_capture_binding_" + suffix, workspaceId: id(1) };
+    const view = parseCreatorReview({
+      schema_version: "1.0", session_id: sessionId, status: "created",
+      source: null, working: null, review_queue: null,
+    }, sessionId);
+    const journal: JournalSnapshot = {
+      revision: "1",
+      progress: {
+        admission: {
+          key: id(3),
+          languageMode: "en-US",
+          attestation: {
+            modality: "in_person",
+            participant_regions: [],
+            method: "verbal_attestation",
+            all_parties_consented: true,
+            granted_at: new Date().toISOString(),
+          },
+        },
+        sessionId, uploaded: false, pendingSave: null,
+      },
+    };
+    let releaseOpen!: () => void;
+    let releaseAcquisition!: () => void;
+    let acquisitionStarted = false;
+    const host: ProviderWorkspaceHost = {
+      signal: new AbortController().signal,
+      listEncounters: vi.fn(async () => [{ appointmentRef, title: "Invented visit", detail: "Synthetic" }]),
+      createEncounter: vi.fn(),
+      openEncounter: vi.fn(async () => {
+        await new Promise<void>(resolve => { releaseOpen = resolve; });
+        return {
+          encounter: { appointmentRef, title: "Invented visit", detail: "Synthetic" },
+          scope,
+          request: vi.fn(async () => Response.json({
+            contract_version: "1", checked_at: new Date().toISOString(), operation: "creator_review",
+            receipt: view,
+          })),
+          signal: new AbortController().signal,
+          journal: { load: async () => journal, save: vi.fn() },
+          openingReview: { scope, receivedAt: Date.now(), view },
+          reviewJournal: () => ({ load: async () => null, save: vi.fn(), clear: vi.fn() }),
+          recorder: vi.fn(async () => {
+            acquisitionStarted = true;
+            await new Promise<void>(resolve => { releaseAcquisition = resolve; });
+            throw new Error("synthetic_recorder_hang_released");
+          }),
+          openInCore: vi.fn(),
+        };
+      }),
+    };
+    disposers.push(mountProviderWorkspace(root as unknown as HTMLElement, host));
+    await vi.waitFor(() => expect(root.attributes.has("aria-busy")).toBe(false));
+    click(root, "open");
+    await vi.waitFor(() => expect(host.openEncounter).toHaveBeenCalledTimes(1));
+    // Slow non-recording open: escape opens Cancel.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(root.querySelector("[data-workspace-progress]")!.innerHTML).toContain("Cancel");
+    // Continue into a recording step with escape still armed from the open hang.
+    releaseOpen();
+    await vi.waitFor(() => expect(acquisitionStarted).toBe(true));
+    const opens = vi.mocked(host.openEncounter).mock.calls.length;
+    click(root, "open");
+    await Promise.resolve();
+    expect(vi.mocked(host.openEncounter).mock.calls.length).toBe(opens);
+    releaseAcquisition();
+    await Promise.resolve();
+    await Promise.resolve();
   });
 });

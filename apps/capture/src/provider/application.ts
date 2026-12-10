@@ -513,7 +513,8 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       return;
     }
     if (action === "sign-out" || action === "start-over" ? signingOut : (busy && !busyEscape)) return;
-    const mine = ++operationEpoch;
+    // Only Cancel bumps the epoch; overlapping uncancelled actions share it and both decrement.
+    const mine = operationEpoch;
     operations += 1; busy = true; armBusyEscape();
     if (action === "sign-out" || action === "start-over") signingOut = true;
     if (action === "check") checkingSession = true;

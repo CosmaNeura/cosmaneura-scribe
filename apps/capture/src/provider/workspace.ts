@@ -272,7 +272,8 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     updateRefresh();
   };
   const run = async (action: () => Promise<void>, timingAction?: string): Promise<void> => {
-    if (disposed || (busy && !busyEscape) || host.signal.aborted) return;
+    // Escape may open on a slow non-recording step, but recording steps stay fenced.
+    if (disposed || (busy && (!busyEscape || recordingBusyStep())) || host.signal.aborted) return;
     const mine = ++busyRun;
     busy = true; busyEscape = false; notice.textContent = ""; step = "request";
     updateRefresh();

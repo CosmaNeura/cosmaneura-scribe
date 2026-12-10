@@ -10,11 +10,15 @@ class Surface extends EventTarget {
   innerHTML = ""; textContent = ""; dataset: Record<string, string> = {};
   hidden = false;
   classList = { add: vi.fn() }; style = { setProperty: vi.fn() }; private children = new Map<string, Surface>();
+  private attrs = new Map<string, string>();
   querySelector(selector: string) {
     if (!this.children.has(selector)) this.children.set(selector, new Surface());
     return this.children.get(selector)!;
   }
-  replaceChildren() {} setAttribute() {} getBoundingClientRect() { return { bottom: 0 }; }
+  replaceChildren() {}
+  setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+  getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+  getBoundingClientRect() { return { bottom: 0 }; }
   closest(selector: string) { return selector === "button[data-session-action]" ? this : null; }
 }
 
@@ -125,6 +129,46 @@ describe("CTO-52c #588 follow-ups application", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       await settle();
       expect(root.querySelector("[data-session-recovery]").innerHTML).toContain("Cancel");
+    } finally {
+      for (const release of releases) release();
+      await settle();
+    }
+  });
+
+  it("overlapping uncancelled actions both decrement so busy clears", async () => {
+    vi.useFakeTimers();
+    const releases: Array<() => void> = [];
+    let signIns = 0;
+    const { root, state } = await fixture({
+      current: { phase: "signedOut", revision: crypto.randomUUID() },
+      signIn: vi.fn(async () => {
+        signIns += 1;
+        await new Promise<void>(resolve => { releases.push(resolve); });
+        state.current = { phase: "ready", revision: crypto.randomUUID(), providerEmail: "pilot@example.test" };
+        state.observe?.(state.current);
+        return state.current;
+      }),
+    });
+    try {
+      click(root, "sign-in");
+      await settle();
+      expect(signIns).toBe(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await settle();
+      expect(root.querySelector("[data-session-recovery]").innerHTML).toContain("Cancel");
+      // Second action via escape — no Cancel — so both share the epoch and both decrement.
+      click(root, "sign-in");
+      await settle();
+      expect(signIns).toBe(2);
+      expect(releases).toHaveLength(2);
+      releases[0]!();
+      await settle();
+      // First finish leaves the second still busy.
+      expect(root.getAttribute("aria-busy")).toBe("true");
+      releases[1]!();
+      await settle();
+      expect(root.getAttribute("aria-busy")).toBe("false");
+      expect(root.querySelector("[data-session-recovery]").innerHTML).not.toContain("Cancel");
     } finally {
       for (const release of releases) release();
       await settle();
