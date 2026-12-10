@@ -236,6 +236,24 @@ def test_build_receipt_never_contains_key_like_strings(tmp_path, monkeypatch):
     }
 
 
+def test_prepare_stdout_never_receives_secret_derived_material(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SCRIBE_FOUNDER_PRODUCTION_UNLOCK", "1")
+    source = tmp_path / "owner.json"
+    raw = json.dumps(profile_input())
+    assert "pk_live_" in raw
+    source.write_bytes(raw.encode())
+    output = tmp_path / "stdout-check"
+    prepare(source, output, enable_clients=True, i_am_john_unlocking_production=True)
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert "pk_" not in combined and "sk_" not in combined
+    assert "publishable" not in combined.lower()
+    assert "build_receipt" not in combined
+    assert "pk_live_" not in combined
+    assert (output / "build-receipt.json").is_file()
+    assert "pk_" not in (output / "build-receipt.json").read_text()
+
+
 def test_owner_projection_rejects_staging_key_and_active_input():
     value = profile_input()
     value["client"]["publishable_key"] = value["client"]["publishable_key"].replace(

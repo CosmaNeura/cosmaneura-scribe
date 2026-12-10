@@ -163,10 +163,12 @@ test("unconfirmed SDK sign-out keeps the workspace closed and exposes normal ret
   await open(page, "?fail-once");
   await account(page).click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Retry sign out", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Start over", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retry sign out", exact: true })).toHaveCount(0);
   await expect(page.locator("[data-provider-workflow]")).toBeEmpty();
-  await page.getByRole("button", { name: "Retry sign out", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sign in again", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retry sign out", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.accountLab.stats.signOutCalls)).toBe(2);
   expect(await page.evaluate(() => window.accountLab.stats.sourceCalls)).toBe(0);
 });
@@ -200,7 +202,11 @@ test("Delete account confirms, maps failures, keeps cancel signed in", async ({ 
   d = await openDelete("?fail-once"); await confirm(d);
   await expect(d.getByRole("status")).toContainText("could not finish signing out");
   await d.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByRole("button", { name: "Retry sign out", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Start over", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retry sign out", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sign in again", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retry sign out", exact: true })).toHaveCount(0);
   d = await openDelete("?delete-fail"); await confirm(d);
   await expect(d.getByRole("status")).toContainText("still signed in");
   await d.getByRole("button", { name: "Cancel", exact: true }).click();

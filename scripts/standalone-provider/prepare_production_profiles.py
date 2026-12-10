@@ -15,8 +15,11 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
-from packaging_guard import environment_marker, require_founder_unlock
+from packaging_guard import PRODUCTION_CORE, environment_marker, require_founder_unlock
 from receiver_runtime import PRODUCTION_PROFILES, ReceiverConfiguration
+
+# Configured Clerk host for production packages. Never decoded from a key.
+PRODUCTION_CLERK_ORIGIN = "https://clerk.cosmaneura.com"
 
 
 def clerk_frontend_host(origin: str) -> str:
@@ -194,17 +197,17 @@ def prepare(
     profiles = project(
         json.loads(source.read_bytes(), object_pairs_hook=unique), enable_clients=enable_clients
     )
-    marker = environment_marker(profiles["desktop"]["coreOrigin"])
+    marker = environment_marker(PRODUCTION_CORE)
     profiles["ios"]["CFBundleDisplayName"] = "Scribe " + marker
-    build_number = str(profiles["ios"].get("CFBundleVersion") or "1")
-    if not re.fullmatch(r"\d{1,10}", build_number):
-        build_number = "1"
+    build_number = "1"
     profiles["ios"]["CFBundleVersion"] = build_number
+    # Receipt is built only from packaging constants and the enable flag —
+    # never from CosmasNativeAuth, client.publishable_key, or any secret var.
     receipt = nonsecret_build_receipt(
         build_number=build_number,
-        auth_enabled=bool(profiles["ios"]["CosmasNativeAuth"]["enabled"]),
-        frontend_origin=profiles["ios"]["CosmasNativeAuth"]["frontendOrigin"],
-        core_origin=profiles["desktop"]["coreOrigin"],
+        auth_enabled=enable_clients,
+        frontend_origin=PRODUCTION_CLERK_ORIGIN,
+        core_origin=PRODUCTION_CORE,
         scribe_production_organization_expected=True,
     )
     output.mkdir(mode=0o700)
@@ -227,7 +230,6 @@ def prepare(
         + "\n"
     )
     (output / "build-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    print(json.dumps({"build_receipt": receipt, "output": str(output)}))
 
 
 if __name__ == "__main__":

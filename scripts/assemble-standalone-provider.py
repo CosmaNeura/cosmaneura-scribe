@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "standalone-provider"))
 from packaging_guard import (  # noqa: E402
+    PRODUCTION_CORE,
     STAGING_CORE,
     environment_marker,
     preflight_compile_environment,
@@ -56,7 +57,9 @@ def nonsecret_build_receipt(
     }
 
 
-def stamp_renderer_diagnostics(www: Path, *, build_number: str, marker: str, display_name: str) -> None:
+def stamp_renderer_diagnostics(
+    www: Path, *, build_number: str, marker: str, display_name: str
+) -> None:
     """Stamp non-secret build/S/P meta tags into packaged provider HTML."""
     for path in sorted(www.rglob("*.html")):
         if path.is_symlink() or not path.is_file():
@@ -236,19 +239,24 @@ def assemble(args: argparse.Namespace, *, production_entry: bool = False) -> Non
     profile["CFBundleVersion"] = build_number
     profile["CFBundleDisplayName"] = "Scribe " + marker
     profile["UIBackgroundModes"] = sorted(set(profile.get("UIBackgroundModes", []) + ["audio"]))
-    auth_settings = profile.get("CosmasNativeAuth", {})
-    if not isinstance(auth_settings, dict):
-        raise ValueError("Expected CosmasNativeAuth in the sealed iOS profile")
-    frontend_origin = auth_settings.get("frontendOrigin")
-    if not isinstance(frontend_origin, str):
-        raise ValueError("Expected CosmasNativeAuth.frontendOrigin in the sealed iOS profile")
-    build_receipt = nonsecret_build_receipt(
-        build_number=build_number,
-        auth_enabled=bool(auth_settings.get("enabled")),
-        frontend_origin=frontend_origin,
-        core_origin=str(package_profile["coreOrigin"]),
-        scribe_production_organization_expected=bool(projected),
-    )
+    # Receipt inputs are packaging constants / enable flags only — never values
+    # read from CosmasNativeAuth (which may sit next to a publishable key).
+    if projected:
+        build_receipt = nonsecret_build_receipt(
+            build_number=build_number,
+            auth_enabled=bool(projected["desktop"]["enabled"]),
+            frontend_origin="https://clerk.cosmaneura.com",
+            core_origin=PRODUCTION_CORE,
+            scribe_production_organization_expected=True,
+        )
+    else:
+        build_receipt = nonsecret_build_receipt(
+            build_number=build_number,
+            auth_enabled=False,
+            frontend_origin="https://resolved-emu-53.clerk.accounts.dev",
+            core_origin=STAGING_CORE,
+            scribe_production_organization_expected=False,
+        )
     if not projected:
         # Native staging settings deliberately have no independently selectable origin.
         profile["ScribeProviderApplication"] = {"enabled": False, "uploadOrigins": []}
@@ -365,16 +373,7 @@ def assemble(args: argparse.Namespace, *, production_entry: bool = False) -> Non
         ],
     }
     (output / "assembly.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    print(
-        json.dumps(
-            {
-                "output": str(output),
-                "files": len(files),
-                "enabled": receipt["enabled"],
-                "build_receipt": build_receipt,
-            }
-        )
-    )
+    print(json.dumps({"output": str(output), "files": len(files), "enabled": receipt["enabled"]}))
 
 
 def main(*, production_entry: bool = False) -> None:
