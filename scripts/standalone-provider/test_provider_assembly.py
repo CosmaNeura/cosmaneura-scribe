@@ -60,6 +60,7 @@ def production_fixture(tmp_path: Path, *, enabled=True):
         production_inputs=inputs,
         production_native_build_receipt=build_path,
         enable_production_clients=enabled,
+        ios_build_number="1",
         i_am_john_unlocking_production=True,
     )
     return module, args, value, build

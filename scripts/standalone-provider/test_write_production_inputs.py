@@ -914,7 +914,10 @@ def test_store_mode_prepare_projects_store_bridge_into_desktop_profile(
     assert code == 0
     profiles_out = tmp_path / "profiles"
     prepare_production_profiles.prepare(
-        out, profiles_out, i_am_john_unlocking_production=True
+        out,
+        profiles_out,
+        ios_build_number="1",
+        i_am_john_unlocking_production=True,
     )
     desktop = json.loads((profiles_out / "desktop-profile.json").read_text())
     expected = {

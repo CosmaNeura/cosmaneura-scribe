@@ -21,12 +21,25 @@ from receiver_runtime import PRODUCTION_PROFILES, ReceiverConfiguration
 # Configured Clerk host for production packages. Never decoded from a key.
 PRODUCTION_CLERK_ORIGIN = "https://clerk.cosmaneura.com"
 
+# CFBundleVersion: positive integer, optionally dotted (99 / 99.1 / 99.1.2).
+IOS_BUILD_NUMBER_PATTERN = re.compile(r"[1-9]\d*(?:\.(?:0|[1-9]\d*)){0,2}")
+
 
 def clerk_frontend_host(origin: str) -> str:
     host = urlparse(origin).hostname
     if not isinstance(host, str) or not host or "/" in host or "\\" in host:
         raise ValueError("production_profile_input_invalid")
     return host
+
+
+def require_ios_build_number(value: object) -> str:
+    """Fail closed: production iOS packaging requires an explicit CFBundleVersion."""
+    if not isinstance(value, str) or not IOS_BUILD_NUMBER_PATTERN.fullmatch(value):
+        raise ValueError(
+            "ios_build_number required: positive integer CFBundleVersion "
+            "(optionally dotted, up to 3 parts), e.g. 99 or 99.1"
+        )
+    return value
 
 
 def nonsecret_build_receipt(
@@ -38,8 +51,7 @@ def nonsecret_build_receipt(
     scribe_production_organization_expected: bool,
 ) -> dict[str, object]:
     """Small package receipt: never includes keys, tokens, or secret material."""
-    if not re.fullmatch(r"\d{1,10}", build_number):
-        raise ValueError("production_profile_input_invalid")
+    build_number = require_ios_build_number(build_number)
     return {
         "build_number": build_number,
         "auth_enabled": bool(auth_enabled),
@@ -157,6 +169,7 @@ def project(value: dict, *, enable_clients: bool = False) -> dict:
         ),
         "ios": {
             "CFBundleIdentifier": "com.cosmaneura.scribe.beta",
+            "ITSAppUsesNonExemptEncryption": False,
             "CosmasNativeAuth": auth,
             "ScribeProviderReceiver": wire,
             "ScribeProviderApplication": application,
@@ -179,10 +192,13 @@ def prepare(
     source: Path,
     output: Path,
     *,
+    ios_build_number: object = None,
     enable_clients: bool = False,
     i_am_john_unlocking_production: bool = False,
 ) -> None:
     require_founder_unlock(i_am_john_unlocking_production)
+    # Validate before any output directory or file is created.
+    build_number = require_ios_build_number(ios_build_number)
 
     def unique(pairs):
         result = {}
@@ -199,10 +215,7 @@ def prepare(
     )
     marker = environment_marker(PRODUCTION_CORE)
     profiles["ios"]["CFBundleDisplayName"] = "Scribe " + marker
-    # Same build-number source assemble already uses: sealed iOS CFBundleVersion.
-    build_number = str(profiles["ios"].get("CFBundleVersion") or "1")
-    if not re.fullmatch(r"\d{1,10}", build_number):
-        build_number = "1"
+    # Explicit founder input only — never default or invent a CFBundleVersion.
     profiles["ios"]["CFBundleVersion"] = build_number
     # Receipt is built only from packaging constants and the enable flag —
     # never from CosmasNativeAuth, client.publishable_key, or any secret var.
@@ -239,6 +252,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--ios-build-number",
+        required=True,
+        help="CFBundleVersion for production iOS (positive integer, optionally dotted)",
+    )
     parser.add_argument("--i-am-john-unlocking-production", action="store_true")
     parser.add_argument(
         "--enable-clients",
@@ -252,6 +270,7 @@ if __name__ == "__main__":
     prepare(
         args.source,
         args.output,
+        ios_build_number=args.ios_build_number,
         enable_clients=args.enable_clients,
         i_am_john_unlocking_production=args.i_am_john_unlocking_production,
     )
