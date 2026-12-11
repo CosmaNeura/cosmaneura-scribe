@@ -27,12 +27,25 @@ from packaging_guard import (  # noqa: E402
     require_founder_unlock,
 )
 
+# CFBundleVersion: positive integer, optionally dotted (99 / 99.1 / 99.1.2).
+IOS_BUILD_NUMBER_PATTERN = re.compile(r"[1-9]\d*(?:\.(?:0|[1-9]\d*)){0,2}")
+
 
 def clerk_frontend_host(origin: str) -> str:
     host = urlparse(origin).hostname
     if not isinstance(host, str) or not host:
         raise ValueError("provider_build_receipt_unavailable")
     return host
+
+
+def require_ios_build_number(value: object) -> str:
+    """Fail closed: production iOS packaging requires an explicit CFBundleVersion."""
+    if not isinstance(value, str) or not IOS_BUILD_NUMBER_PATTERN.fullmatch(value):
+        raise ValueError(
+            "ios_build_number required: positive integer CFBundleVersion "
+            "(optionally dotted, up to 3 parts), e.g. 99 or 99.1"
+        )
+    return value
 
 
 def nonsecret_build_receipt(
@@ -43,8 +56,7 @@ def nonsecret_build_receipt(
     core_origin: str,
     scribe_production_organization_expected: bool,
 ) -> dict[str, object]:
-    if not re.fullmatch(r"\d{1,10}", build_number):
-        raise ValueError("provider_build_receipt_unavailable")
+    build_number = require_ios_build_number(build_number)
     return {
         "build_number": build_number,
         "auth_enabled": bool(auth_enabled),
@@ -232,9 +244,13 @@ def assemble(args: argparse.Namespace, *, production_entry: bool = False) -> Non
         }
     )
     marker = environment_marker(package_profile["coreOrigin"])
-    build_number = str(profile.get("CFBundleVersion") or "1")
-    if not re.fullmatch(r"\d{1,10}", build_number):
-        build_number = "1"
+    if projected:
+        # Production iOS path: explicit founder input only — never default to "1".
+        build_number = require_ios_build_number(getattr(args, "ios_build_number", None))
+    else:
+        build_number = str(profile.get("CFBundleVersion") or "1")
+        if not IOS_BUILD_NUMBER_PATTERN.fullmatch(build_number):
+            build_number = "1"
     profile["CFBundleVersion"] = build_number
     profile["CFBundleDisplayName"] = "Scribe " + marker
     profile["UIBackgroundModes"] = sorted(set(profile.get("UIBackgroundModes", []) + ["audio"]))
@@ -384,6 +400,11 @@ def main(*, production_entry: bool = False) -> None:
         parser.add_argument("--" + option, type=Path, required=True)
     if production_entry:
         parser.add_argument("--production-inputs", type=Path, required=True)
+        parser.add_argument(
+            "--ios-build-number",
+            required=True,
+            help="CFBundleVersion for production iOS (positive integer, optionally dotted)",
+        )
         parser.add_argument("--i-am-john-unlocking-production", action="store_true")
     else:
         profile = parser.add_mutually_exclusive_group(required=True)

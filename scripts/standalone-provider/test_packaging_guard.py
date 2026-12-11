@@ -364,7 +364,12 @@ def test_profile_preparation_locked_but_pure_projection_remains_available(
     if environment:
         monkeypatch.setenv(UNLOCK_ENV, environment)
     with pytest.raises(ValueError, match="Production packaging locked"):
-        prepare(source, output, i_am_john_unlocking_production=deliberate)
+        prepare(
+            source,
+            output,
+            ios_build_number="1",
+            i_am_john_unlocking_production=deliberate,
+        )
     assert not output.exists()
 
 
@@ -416,6 +421,8 @@ def test_founder_cli_missing_latch_fails_without_output(tmp_path, deliberate, en
         *cli_arguments(args),
         "--production-inputs",
         str(args.production_inputs),
+        "--ios-build-number",
+        "1",
     ]
     if deliberate:
         command.append("--i-am-john-unlocking-production")
