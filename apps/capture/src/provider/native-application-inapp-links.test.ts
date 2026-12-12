@@ -97,10 +97,10 @@ describe("native-application in-app Core links", () => {
     await captured!.openDashboard!(signal);
     expect(openProviderCore).toHaveBeenCalledTimes(2);
     expect(openSpy).not.toHaveBeenCalled();
-    for (const [request] of openProviderCore.mock.calls) {
-      expect(request).not.toHaveProperty("external");
-      expect(request).not.toHaveProperty("openExternal");
-      expect(request).not.toHaveProperty("browser");
-    }
+    // Exact native payloads only — no window.open / external-browser fields.
+    expect(openProviderCore.mock.calls).toEqual([
+      [{ destination: "onboarding" }],
+      [{ appointmentRef: null }],
+    ]);
   });
 });
