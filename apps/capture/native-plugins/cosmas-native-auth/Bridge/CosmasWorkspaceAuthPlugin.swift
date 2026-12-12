@@ -6,6 +6,8 @@ import CoreFoundation
 #if os(iOS)
 import AVFAudio
 import CosmaneuraSecureQueue
+import SafariServices
+import UIKit
 #endif
 
 @objc(CosmasWorkspaceAuthPlugin)
@@ -55,6 +57,10 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
     private var passageObservations: [RecordingOpenObservation] = []
     private var recordingOpenObservation: RecordingOpenObservation?
     private var recordingOpenPending = false
+    #if os(iOS)
+    /// Retains the in-app Core browser until Done dismisses it. Never opens Safari.
+    private var coreInAppBrowser: ProviderCoreInAppBrowser?
+    #endif
 
     nonisolated public override func load() {
         Task { @MainActor in self.initializeAuth(); self.observeRecordingLinks(); self.observePassageLifecycle() }
@@ -585,11 +591,18 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
             } else if call.options["appointmentRef"] is NSNull { path = "/notes" }
             else { return Self.rejectProvider(call) }
             #if os(iOS)
+            // In-app SFSafariViewController only (Guideline 4). Never UIApplication.shared.open / Safari.
+            // Note-in-Core uses this same entry point, so it gets the same in-app browser.
             guard let configuration = Self.providerApplicationConfiguration(),
                   let origin = configuration["coreOrigin"] as? String,
-                  let url = URL(string: origin + path),
-                   await UIApplication.shared.open(url), self.providerRequestsAvailable,
-                   self.auth?.state().phase == .ready, self.auth?.state().revision == revision
+                  let url = URL(string: origin + path)
+            else { return Self.rejectProvider(call) }
+            guard self.presentCoreInAppBrowser(url: url) else {
+                call.reject("The page could not be opened in the app", "provider_native_unavailable")
+                return
+            }
+            guard self.providerRequestsAvailable, self.auth?.state().phase == .ready,
+                  self.auth?.state().revision == revision
             else { return Self.rejectProvider(call) }
             call.resolve()
             #else
@@ -597,6 +610,33 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
             #endif
         }
     }
+
+    #if os(iOS)
+    /// Presents Core in SFSafariViewController from the current top view controller.
+    /// Returns false when presentation is impossible; callers must reject (no Safari fallback).
+    @MainActor private func presentCoreInAppBrowser(url: URL) -> Bool {
+        guard let presenter = Self.topViewController(), presenter.view.window != nil else { return false }
+        let browser = ProviderCoreInAppBrowser(url: url) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, self.coreInAppBrowser === finished else { return }
+                self.coreInAppBrowser = nil
+            }
+        }
+        presenter.present(browser.controller, animated: true)
+        self.coreInAppBrowser = browser
+        return true
+    }
+
+    @MainActor private static func topViewController() -> UIViewController? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        let key = windows.first(where: \.isKeyWindow) ?? windows.first
+        var top = key?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+    #endif
 
     /// Cosmas self-delete (T-REL-8a): DELETE /v1/me/account; token stays native.
     @objc nonisolated public func deleteAccount(_ call: CAPPluginCall) {
@@ -834,3 +874,25 @@ private final class RecordingOpenObservation: @unchecked Sendable {
     init(_ token: NSObjectProtocol) { self.token = token }
     deinit { NotificationCenter.default.removeObserver(token) }
 }
+
+#if os(iOS)
+/// Owns one SFSafariViewController so Done always returns to Scribe and the delegate can clear retention.
+private final class ProviderCoreInAppBrowser: NSObject, SFSafariViewControllerDelegate {
+    let controller: SFSafariViewController
+    private var onFinish: ((ProviderCoreInAppBrowser) -> Void)?
+
+    init(url: URL, onFinish: @escaping (ProviderCoreInAppBrowser) -> Void) {
+        self.controller = SFSafariViewController(url: url)
+        self.onFinish = onFinish
+        super.init()
+        self.controller.delegate = self
+        // SFSafariViewController provides the system Done control by default.
+    }
+
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        let finish = onFinish
+        onFinish = nil
+        finish?(self)
+    }
+}
+#endif
