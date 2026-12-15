@@ -108,6 +108,11 @@ jobs:
       - run: npm test --workspace @cosmaneura-scribe/capacitor-secure-queue
       - run: npm run test:coverage
       - run: npm run build
+      - run: npm run build:provider --workspace @cosmaneura-scribe/capture
+      - name: Build iOS provider renderer for startup check
+        run: node scripts/build-ios-provider-renderer.mjs "${RUNNER_TEMP}/ios-provider-renderer" --provider-dir apps/capture/dist/provider
+      - name: Verify iOS provider renderer reaches sign-in
+        run: npm run check:provider-startup -- "${RUNNER_TEMP}/ios-provider-renderer"
       - run: npm run build:capture-preview-api
       - name: Select the supported preview Function runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

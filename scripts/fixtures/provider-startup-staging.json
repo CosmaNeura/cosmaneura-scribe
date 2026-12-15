@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "coreOrigin": "https://staging-app.cosmaneura.com",
+  "uploadOrigins": ["https://cosmaneurastaginguploads.blob.core.windows.net"],
+  "profile": "core-staging-personal-v1"
+}
