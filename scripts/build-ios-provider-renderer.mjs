@@ -42,7 +42,7 @@ const defineMatches = [];
 for (const name of jsAssets) {
   const source = await readFile(join(destination, "assets", name), "utf8");
   const matches = source.match(/customElements\.define\([`'"]cosmaneura-capture[`'"]/gu) ?? [];
-  for (const _ of matches) defineMatches.push(name);
+  for (let i = 0; i < matches.length; i += 1) defineMatches.push(name);
 }
 if (defineMatches.length !== 1) {
   throw new Error(

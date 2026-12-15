@@ -36,7 +36,7 @@ for (const name of await readdir(assetDir)) {
   if (!name.endsWith(".js")) continue;
   const source = await readFile(resolve(assetDir, name), "utf8");
   const matches = source.match(/customElements\.define\([`'"]cosmaneura-capture[`'"]/gu) ?? [];
-  for (const _ of matches) defineAssets.push(name);
+  for (let i = 0; i < matches.length; i += 1) defineAssets.push(name);
 }
 assert.equal(defineAssets.length, 1, `expected one cosmaneura-capture define, found ${JSON.stringify(defineAssets)}`);
 
