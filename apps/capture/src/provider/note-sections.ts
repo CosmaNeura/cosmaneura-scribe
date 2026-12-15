@@ -1,4 +1,5 @@
-import type { CoreDraft } from "./core-notes";
+import type { CoreDraft, NoteSourceRefs } from "./core-notes";
+import { sourceRefSectionForTitle } from "./core-notes";
 import { noteFieldLabel, orderedNoteFields } from "./workspace-display";
 import { escapeText } from "./visit-list-view";
 
@@ -13,12 +14,39 @@ export function noteSectionGroups(keys: readonly string[]): { main: string[]; ad
   return { main, additional: clinical.filter(key => !main.includes(key)), details };
 }
 
-export function noteSections(draft: CoreDraft): string {
+function sentenceProse(sectionKey: string, refs: NoteSourceRefs): string {
+  const section = sourceRefSectionForTitle(refs, sectionKey);
+  if (!section) return "";
+  const turns = new Map(refs.turns.map(turn => [turn.turn_id, turn]));
+  return `<div class="provider-note-source-prose" data-note-source-prose data-section="${escapeText(sectionKey)}"><ul class="provider-note-source-sentences">
+    ${section.sentences.map((sentence, index) => {
+      const body = sentence.status === "quote_fallback"
+        ? `<blockquote data-sentence-status="quote_fallback">${escapeText(sentence.text)}</blockquote>`
+        : `<p data-sentence-status="${escapeText(sentence.status)}">${escapeText(sentence.text)}</p>`;
+      const review = sentence.status === "review_required"
+        ? `<p role="status" data-review-required="">Review required</p>` : "";
+      const panelTurns = sentence.turn_ids.flatMap(id => {
+        const turn = turns.get(id);
+        return turn ? [turn] : [];
+      });
+      const panel = `<div hidden data-note-source-panel id="note-source-panel-${escapeText(sectionKey)}-${index}">
+        ${panelTurns.length ? panelTurns.map(turn => `<figure data-turn-id="${escapeText(turn.turn_id)}"><figcaption>${escapeText(turn.speaker)}</figcaption><blockquote>${escapeText(turn.text)}</blockquote></figure>`).join("")
+          : `<p>No source turns available.</p>`}
+      </div>`;
+      return `<li data-sentence-index="${index}" data-sentence-status="${escapeText(sentence.status)}">${body}${review}
+        <div class="provider-note-source-matches"><button type="button" data-note-source-sentence="${index}" data-note-source-section="${escapeText(sectionKey)}" aria-label="Source for: ${escapeText(sentence.text)}" aria-expanded="false" aria-controls="note-source-panel-${escapeText(sectionKey)}-${index}">Source</button></div>
+        ${panel}</li>`;
+    }).join("")}
+  </ul></div>`;
+}
+
+export function noteSections(draft: CoreDraft, sourceRefs: NoteSourceRefs | null = null): string {
   const keys = draft.field_order ?? [], groups = noteSectionGroups(keys);
   const field = (key: string, open = false): string => {
     const index = keys.indexOf(key), title = escapeText(noteFieldLabel(key));
+    const prose = sourceRefs ? sentenceProse(key, sourceRefs) : "";
     return `<details class="provider-note-section" data-note-section="${index}"${open ? " open" : ""}>
-      <summary id="note-section-${index}">${title}</summary>
+      <summary id="note-section-${index}">${title}</summary>${prose ? `\n      ${prose}` : ""}
       <label><span class="provider-note-field-label">${title}</span><textarea data-note-field name="note-${index}" aria-labelledby="note-section-${index}" rows="2">${escapeText(draft.fields?.[key] ?? "")}</textarea></label></details>`;
   };
   const group = (label: string, fields: string[]): string => fields.length ?

@@ -1,5 +1,5 @@
 import type { CreatorReviewView } from "../../../review-ui/src/creator-review-api";
-import { canonical, reviewedSource, type CoreDraft } from "./core-notes";
+import { canonical, reviewedSource, type CoreDraft, type NoteSourceRefs } from "./core-notes";
 import { noteSourceMatches, type NoteSourceMatch } from "./note-source-matches";
 
 interface NotePair { readonly draft: CoreDraft; readonly view: CreatorReviewView }
@@ -8,6 +8,13 @@ interface Options {
   current(): NotePair | null;
   revealTranscript(rememberPosition: boolean): void;
   returnToNote(): void;
+  /**
+   * Optional source-refs (PR2). When omitted — as today's workspace call does —
+   * exact-wording links behave unchanged. When present/loaded, sentence Source
+   * taps show the referenced turns' exact speaker + text.
+   */
+  sourceRefs?: NoteSourceRefs | null;
+  loadSourceRefs?: (noteId: string, signal: AbortSignal) => Promise<NoteSourceRefs | null>;
 }
 interface FieldLinks { readonly key: string; readonly field: HTMLTextAreaElement; readonly value: string; readonly container: HTMLElement }
 
@@ -15,6 +22,8 @@ interface FieldLinks { readonly key: string; readonly field: HTMLTextAreaElement
 export function bindNoteSourceNavigation(root: HTMLElement, options: Options): { refresh: () => void; dispose: () => void } {
   let bound: NotePair | null = null, identity = "", disposed = false, returning = false;
   let fields: FieldLinks[] = [];
+  let loadedRefs: NoteSourceRefs | null = options.sourceRefs ?? null;
+  let loadToken = 0;
   const buttons = new Map<HTMLButtonElement, { field: FieldLinks; match: NoteSourceMatch; wording: string; resolution: string; role: string }>();
   const back = document.createElement("button");
   back.type = "button"; back.dataset.noteSourceBack = ""; back.textContent = "Back to note"; back.hidden = true;
@@ -42,19 +51,10 @@ export function bindNoteSourceNavigation(root: HTMLElement, options: Options): {
     item.container.hidden = !enabled;
     for (const button of item.container.querySelectorAll("button")) button.disabled = !enabled;
   };
-  const refresh = (): void => {
-    if (disposed) return;
-    const pair = options.current();
-    let nextIdentity = "";
-    // Saving may replace the note in place. A different transcript requires its
-    // actual rows to be rendered and a new binding, never just new link buttons.
-    try { if (pair && sourceIdentity(pair) === displayedSource) nextIdentity = fingerprint(pair); }
-    catch { /* Unavailable lineage gives no reading shortcuts. */ }
-    if (pair?.draft === bound?.draft && pair?.view === bound?.view && nextIdentity === identity) return;
-    clear(); bound = pair; identity = nextIdentity;
-    if (!pair || !identity) return;
-    const matches = noteSourceMatches(pair.draft, pair.view);
+  const bindExactWording = (pair: NotePair, refs: NoteSourceRefs | null): void => {
+    const matches = noteSourceMatches(pair.draft, pair.view, refs);
     for (const [index, key] of (pair.draft.field_order ?? []).entries()) {
+      if ([...root.querySelectorAll<HTMLElement>("[data-note-source-prose]")].some(node => node.dataset.section === key)) continue;
       const links = matches.get(key), field = root.querySelector<HTMLTextAreaElement>(`textarea[data-note-field][name="note-${index}"]`);
       const label = field?.closest("label");
       if (!field || !label || !links?.length) continue;
@@ -71,6 +71,31 @@ export function bindNoteSourceNavigation(root: HTMLElement, options: Options): {
       fields.push(item); label.after(container); syncField(item);
     }
     if (fields.length) root.querySelector(".provider-note-source-toolbar")?.append(back);
+  };
+  const refresh = (): void => {
+    if (disposed) return;
+    const pair = options.current();
+    let nextIdentity = "";
+    // Saving may replace the note in place. A different transcript requires its
+    // actual rows to be rendered and a new binding, never just new link buttons.
+    try { if (pair && sourceIdentity(pair) === displayedSource) nextIdentity = fingerprint(pair); }
+    catch { /* Unavailable lineage gives no reading shortcuts. */ }
+    if (pair?.draft === bound?.draft && pair?.view === bound?.view && nextIdentity === identity) return;
+    clear(); bound = pair; identity = nextIdentity;
+    if (!pair || !identity) return;
+    const syncRefs = options.sourceRefs !== undefined ? options.sourceRefs : loadedRefs;
+    bindExactWording(pair, syncRefs);
+    if (!options.loadSourceRefs || !pair.draft.note_ref) return;
+    const token = ++loadToken;
+    const controller = new AbortController();
+    void options.loadSourceRefs(pair.draft.note_ref, controller.signal).then(refs => {
+      if (disposed || token !== loadToken || !active()) return;
+      loadedRefs = refs;
+      if (!refs) return;
+      // Sentence Source UI is rendered with the note HTML when refs were known
+      // at noteView time; exact-wording links still refresh against turn_ids.
+      clear(); bindExactWording(pair, refs);
+    }).catch(() => { /* Missing refs never block the note screen. */ });
   };
   const onInput = (event: Event): void => {
     const item = fields.find(value => value.field === event.target);
@@ -89,6 +114,17 @@ export function bindNoteSourceNavigation(root: HTMLElement, options: Options): {
       back.hidden = true; returning = false; options.returnToNote(); return;
     }
     if (button.dataset.workspaceAction === "note-view") { returning = false; back.hidden = true; return; }
+    if (button.hasAttribute("data-note-source-sentence") && root.contains(button)) {
+      const panelId = button.getAttribute("aria-controls");
+      const panel = panelId
+        ? [...root.querySelectorAll<HTMLElement>("[data-note-source-panel]")].find(node => node.id === panelId) ?? null
+        : null;
+      if (!panel) return;
+      const open = panel.hasAttribute("hidden");
+      panel.toggleAttribute("hidden", !open);
+      button.setAttribute("aria-expanded", String(open));
+      return;
+    }
     const item = buttons.get(button);
     if (!item || !active() || button.disabled || !root.contains(button) || !root.contains(item.field.field)
       || bound!.draft.fields?.[item.field.key] !== item.field.value
@@ -127,7 +163,7 @@ export function bindNoteSourceNavigation(root: HTMLElement, options: Options): {
   root.addEventListener("input", onInput); root.addEventListener("focusin", onFocus); root.addEventListener("click", onClick);
   refresh();
   return { refresh, dispose: () => {
-    disposed = true; clear(); bound = null;
+    disposed = true; loadToken += 1; clear(); bound = null;
     root.removeEventListener("input", onInput); root.removeEventListener("focusin", onFocus); root.removeEventListener("click", onClick);
   } };
 }
