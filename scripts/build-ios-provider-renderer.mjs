@@ -1,4 +1,5 @@
-// Package the existing iOS entry around one exact built provider library.
+// Package the existing iOS entry in one Vite/rollup graph so capture-app
+// evaluates once. Provider CSS still comes from the built provider library.
 // No account configuration, native operation, installation or service access.
 import { build } from "vite";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -20,19 +21,48 @@ await build({
   configFile: join(repo, "apps/capture/standalone.vite.config.ts"),
   root: join(repo, "apps/capture/standalone"),
   build: { outDir: destination },
-  plugins: [{ name: "verified-provider-library", enforce: "pre", resolveId(id) {
-    if (id === "../src/provider/native-application") return { id: "./provider-capture.js", external: true };
-  } }],
+  resolve: {
+    // Match provider.vite.config.ts: bind reviewed secure-queue source, not a cached dist.
+    alias: {
+      "@cosmaneura-scribe/capacitor-secure-queue": join(
+        repo, "apps/capture/native-plugins/secure-queue/src/index.ts",
+      ),
+    },
+  },
 });
 const assets = await readdir(join(destination, "assets"));
 const workspace = assets.find(name => /^ios-workspace-.*\.js$/u.test(name));
-if (!workspace || !(await readFile(join(destination, "assets", workspace), "utf8")).includes("./provider-capture.js")) {
-  throw new Error("The existing iOS entry did not link the provider library");
+if (!workspace) throw new Error("The existing iOS entry did not emit an ios-workspace chunk");
+const workspaceSource = await readFile(join(destination, "assets", workspace), "utf8");
+if (workspaceSource.includes("./provider-capture.js") || workspaceSource.includes("provider-capture.js")) {
+  throw new Error("iOS workspace must not load a separate provider-capture.js copy");
 }
-for (const [index, name] of names.entries()) await writeFile(join(destination, "assets", name), inputs[index]);
+const jsAssets = assets.filter(name => name.endsWith(".js"));
+const defineMatches = [];
+for (const name of jsAssets) {
+  const source = await readFile(join(destination, "assets", name), "utf8");
+  const matches = source.match(/customElements\.define\([`'"]cosmaneura-capture[`'"]/gu) ?? [];
+  for (const _ of matches) defineMatches.push(name);
+}
+if (defineMatches.length !== 1) {
+  throw new Error(
+    "cosmaneura-capture must be defined exactly once in the renderer; found "
+      + JSON.stringify(defineMatches),
+  );
+}
+// Styles only from the built provider library; JS stays in the shared Vite graph.
+await writeFile(join(destination, "assets", "provider-capture.css"), inputs[1]);
 const entry = join(destination, "index.html");
 await writeFile(entry, (await readFile(entry, "utf8")).replace("</head>", '<link rel="stylesheet" href="./assets/provider-capture.css"></head>'));
 await writeFile(join(destination, "provider-inputs.json"), JSON.stringify({
-  schema: 1, provider_files_sha256: hashes, externalized_entry: "../src/provider/native-application", enabled: false,
+  schema: 1,
+  provider_files_sha256: hashes,
+  shared_module_graph: true,
+  cosmaneura_capture_define_asset: defineMatches[0],
+  enabled: false,
 }, null, 2) + "\n");
-console.log(JSON.stringify({ renderer: destination, provider_files_sha256: hashes }));
+console.log(JSON.stringify({
+  renderer: destination,
+  provider_files_sha256: hashes,
+  cosmaneura_capture_define_asset: defineMatches[0],
+}));

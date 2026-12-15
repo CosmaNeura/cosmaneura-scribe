@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "coreOrigin": "https://app.cosmaneura.com",
+  "uploadOrigins": ["https://cosmaneurascribeprod.blob.core.windows.net"],
+  "profile": "core-production-organization-v1"
+}
