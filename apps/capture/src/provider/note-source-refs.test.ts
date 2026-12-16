@@ -2,14 +2,16 @@
 import { webcrypto } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
-  fetchNoteSourceRefs, noteSourceRefsPath, parseDraft, parseNoteSourceRefs, pendingSave, sha256,
-  sourceRefSectionForTitle, type NoteSourceRefs,
+  fetchNoteSourceRefs, loadNoteSourceRefs, noteSourceRefsPath, parseDraft, parseNoteSourceRefs,
+  pendingSave, sha256, sourceRefSectionForTitle, type NoteSourceRefs,
 } from "./core-notes";
+import { CoreCaptureClient, type AuthorizedCoreRequest, type CoreCaptureScope } from "./core-client";
 import { noteSections } from "./note-sections";
 import { noteView } from "./note-view";
 import { noteSourceMatches } from "./note-source-matches";
 import { bindNoteSourceNavigation } from "./note-source-navigation";
 import { parseCreatorReview } from "../../../review-ui/src/creator-review-api";
+import { BffResponseError } from "../bff/http-client";
 
 const session = "10000000-0000-4000-8000-000000000001";
 const working = "20000000-0000-4000-8000-000000000002";
@@ -205,4 +207,90 @@ it("never blanks a section without prose refs and keeps textarea save indices", 
   expect(html).toContain("Synthetic history text.");
   expect(html).toContain("data-note-source-prose");
   expect(html.match(/data-note-source-prose/gu)).toHaveLength(1);
+});
+
+const binding = "scribe_capture_binding_" + suffix;
+const scope: CoreCaptureScope = {
+  bindingRef: binding, workspaceId: session, appointmentRef: "appointment_" + suffix,
+};
+
+function envelope(action: string, receipt: unknown, nonce: string) {
+  return {
+    contract_version: "1", binding_ref: binding, workspace_id: session, request_nonce: nonce,
+    action, receipt, checked_at: "2026-09-30T12:00:00.000Z",
+  };
+}
+
+function clientFor(handler: AuthorizedCoreRequest): CoreCaptureClient {
+  return new CoreCaptureClient(scope, handler, new AbortController().signal);
+}
+
+it("loads source refs through client.note source_refs (Option B envelope receipt)", async () => {
+  const request = vi.fn(async (path: string, body: Readonly<Record<string, unknown>>) => {
+    expect(path).toBe("/service/v1/agent/scribe/capture-notes");
+    expect(body.action).toBe("source_refs");
+    expect(body.expected_session_id).toBe(session);
+    expect(body.schema_ref).toBe(schema);
+    return Response.json(envelope("source_refs", { session_id: session, ...sample }, String(body.request_nonce)));
+  });
+  await expect(loadNoteSourceRefs(clientFor(request), session, schema, noteId)).resolves.toEqual(sample);
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it("treats 404, transport errors, and bad receipts as no sources", async () => {
+  await expect(loadNoteSourceRefs(clientFor(async () => new Response(null, { status: 404 })),
+    session, schema, noteId)).resolves.toBeNull();
+  await expect(loadNoteSourceRefs(clientFor(async () => { throw new BffResponseError(503, "core_capture_unconfirmed", null); }),
+    session, schema, noteId)).resolves.toBeNull();
+  await expect(loadNoteSourceRefs(clientFor(async (_path, body) => Response.json(
+    envelope("source_refs", { session_id: session, version: 1, note_id: "other_note", sections: [], turns: [] },
+      String(body.request_nonce)))), session, schema, noteId)).resolves.toBeNull();
+});
+
+it("loadSourceRefs injects Source taps on success and hides them on not-found", async () => {
+  const { draft, view } = await draftFixture({
+    Plan: "Continue supportive care.\nFollow up if symptoms worsen.",
+  });
+  const root = document.createElement("div");
+  document.body.append(root);
+  root.innerHTML = noteView(draft, "Synthetic visit", "<div data-transcript-segment></div>");
+  expect(root.querySelector("[data-note-source-prose]")).toBeNull();
+
+  let resolveLoad!: (value: NoteSourceRefs | null) => void;
+  const pending = new Promise<NoteSourceRefs | null>(resolve => { resolveLoad = resolve; });
+  const nav = bindNoteSourceNavigation(root, {
+    current: () => ({ draft, view }),
+    revealTranscript: () => undefined,
+    returnToNote: () => undefined,
+    loadSourceRefs: async () => pending,
+  });
+  resolveLoad(sample);
+  await vi.waitFor(() => {
+    expect(root.querySelector("[data-note-source-prose]")).not.toBeNull();
+  });
+  expect(root.querySelector('button[aria-label="Source for: Continue supportive care."]')).not.toBeNull();
+  expect(root.querySelector('textarea[name="note-0"]')?.textContent).toContain("Continue supportive care.");
+  nav.dispose();
+  root.remove();
+
+  const rootOff = document.createElement("div");
+  document.body.append(rootOff);
+  rootOff.innerHTML = noteView(draft, "Synthetic visit", "<div data-transcript-segment></div>", false, sample);
+  expect(rootOff.querySelector("[data-note-source-prose]")).not.toBeNull();
+  let resolveOff!: (value: NoteSourceRefs | null) => void;
+  const pendingOff = new Promise<NoteSourceRefs | null>(resolve => { resolveOff = resolve; });
+  const navOff = bindNoteSourceNavigation(rootOff, {
+    current: () => ({ draft, view }),
+    revealTranscript: () => undefined,
+    returnToNote: () => undefined,
+    sourceRefs: sample,
+    loadSourceRefs: async () => pendingOff,
+  });
+  resolveOff(null);
+  await vi.waitFor(() => {
+    expect(rootOff.querySelector("[data-note-source-prose]")).toBeNull();
+  });
+  expect(rootOff.querySelector('button[data-note-source-sentence]')).toBeNull();
+  navOff.dispose();
+  rootOff.remove();
 });

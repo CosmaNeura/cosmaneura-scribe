@@ -304,3 +304,36 @@ export async function fetchNoteSourceRefs(noteId: string, options: {
     return parseNoteSourceRefs(await response.json());
   } catch { return null; }
 }
+
+/**
+ * Option B (Core #1154): read-only `source_refs` under the existing
+ * POST `/service/v1/agent/scribe/capture-notes` action, via `client.note(...)`.
+ * Receipt is `{ session_id }` plus the same version-1 payload as the GET.
+ * 404 / transport / bad parse / note mismatch → null (no sources; hide the tap).
+ * Does not extend CoreCaptureClient.note's action union; runtime action is
+ * `"source_refs"` until that client type grows with Core.
+ */
+export async function loadNoteSourceRefs(client: CoreCaptureClient, session: string,
+  schema: string, noteId: string): Promise<NoteSourceRefs | null> {
+  if (!noteId || !reference(schema, "doctor_note_schema") || !isUuid(session)) return null;
+  try {
+    // Cast only: CoreCaptureClient.note's typed action set predates Option B.
+    const receipt = await client.note(session,
+      "source_refs" as unknown as "read", schema);
+    return parseSourceRefsReceipt(receipt, session, noteId);
+  } catch {
+    return null;
+  }
+}
+
+/** Pull the closed GET payload out of a capture-notes `source_refs` receipt. */
+function parseSourceRefsReceipt(value: unknown, session: string, noteId: string): NoteSourceRefs | null {
+  if (!record(value) || value.session_id !== session || typeof value.note_id !== "string"
+    || value.note_id !== noteId) return null;
+  return parseNoteSourceRefs({
+    version: value.version,
+    note_id: value.note_id,
+    sections: value.sections,
+    turns: value.turns,
+  });
+}

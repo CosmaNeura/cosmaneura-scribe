@@ -1,6 +1,7 @@
 import type { CreatorReviewView } from "../../../review-ui/src/creator-review-api";
-import { canonical, reviewedSource, type CoreDraft, type NoteSourceRefs } from "./core-notes";
+import { canonical, reviewedSource, sourceRefSectionForTitle, type CoreDraft, type NoteSourceRefs } from "./core-notes";
 import { noteSourceMatches, type NoteSourceMatch } from "./note-source-matches";
+import { escapeText } from "./visit-list-view";
 
 interface NotePair { readonly draft: CoreDraft; readonly view: CreatorReviewView }
 interface Options {
@@ -14,6 +15,7 @@ interface Options {
    * taps show the referenced turns' exact speaker + text.
    */
   sourceRefs?: NoteSourceRefs | null;
+  /** Async load (Option B `loadNoteSourceRefs`). Null/error → hide Source taps. */
   loadSourceRefs?: (noteId: string, signal: AbortSignal) => Promise<NoteSourceRefs | null>;
 }
 interface FieldLinks { readonly key: string; readonly field: HTMLTextAreaElement; readonly value: string; readonly container: HTMLElement }
@@ -24,6 +26,7 @@ export function bindNoteSourceNavigation(root: HTMLElement, options: Options): {
   let fields: FieldLinks[] = [];
   let loadedRefs: NoteSourceRefs | null = options.sourceRefs ?? null;
   let loadToken = 0;
+  let loadAbort: AbortController | null = null;
   const buttons = new Map<HTMLButtonElement, { field: FieldLinks; match: NoteSourceMatch; wording: string; resolution: string; role: string }>();
   const back = document.createElement("button");
   back.type = "button"; back.dataset.noteSourceBack = ""; back.textContent = "Back to note"; back.hidden = true;
@@ -84,18 +87,27 @@ export function bindNoteSourceNavigation(root: HTMLElement, options: Options): {
     clear(); bound = pair; identity = nextIdentity;
     if (!pair || !identity) return;
     const syncRefs = options.sourceRefs !== undefined ? options.sourceRefs : loadedRefs;
+    applySourceProse(root, pair.draft, syncRefs);
     bindExactWording(pair, syncRefs);
     if (!options.loadSourceRefs || !pair.draft.note_ref) return;
     const token = ++loadToken;
-    const controller = new AbortController();
-    void options.loadSourceRefs(pair.draft.note_ref, controller.signal).then(refs => {
-      if (disposed || token !== loadToken || !active()) return;
+    loadAbort?.abort();
+    loadAbort = new AbortController();
+    const signal = loadAbort.signal;
+    void options.loadSourceRefs(pair.draft.note_ref, signal).then(refs => {
+      if (disposed || token !== loadToken || signal.aborted || !active()) return;
       loadedRefs = refs;
-      if (!refs) return;
-      // Sentence Source UI is rendered with the note HTML when refs were known
-      // at noteView time; exact-wording links still refresh against turn_ids.
-      clear(); bindExactWording(pair, refs);
-    }).catch(() => { /* Missing refs never block the note screen. */ });
+      // Null/error → no sources: strip any Source taps and keep exact-wording only.
+      clear();
+      applySourceProse(root, pair.draft, refs);
+      bindExactWording(pair, refs);
+    }).catch(() => {
+      if (disposed || token !== loadToken || signal.aborted || !active()) return;
+      loadedRefs = null;
+      clear();
+      applySourceProse(root, pair.draft, null);
+      bindExactWording(pair, null);
+    });
   };
   const onInput = (event: Event): void => {
     const item = fields.find(value => value.field === event.target);
@@ -163,9 +175,49 @@ export function bindNoteSourceNavigation(root: HTMLElement, options: Options): {
   root.addEventListener("input", onInput); root.addEventListener("focusin", onFocus); root.addEventListener("click", onClick);
   refresh();
   return { refresh, dispose: () => {
-    disposed = true; loadToken += 1; clear(); bound = null;
+    disposed = true; loadToken += 1; loadAbort?.abort(); loadAbort = null; clear(); bound = null;
     root.removeEventListener("input", onInput); root.removeEventListener("focusin", onFocus); root.removeEventListener("click", onClick);
   } };
+}
+
+/** Inject or remove per-sentence Source prose without remounting note fields. */
+function applySourceProse(root: HTMLElement, draft: CoreDraft, refs: NoteSourceRefs | null): void {
+  for (const node of root.querySelectorAll("[data-note-source-prose]")) node.remove();
+  if (!refs) return;
+  for (const [index, key] of (draft.field_order ?? []).entries()) {
+    const html = sentenceProseHtml(key, refs);
+    if (!html) continue;
+    const section = root.querySelector(`[data-note-section="${index}"]`);
+    const label = section?.querySelector("label");
+    if (label) label.insertAdjacentHTML("beforebegin", html);
+  }
+}
+
+/** Same markup as note-sections sentenceProse; kept here so loadSourceRefs can refresh. */
+function sentenceProseHtml(sectionKey: string, refs: NoteSourceRefs): string {
+  const section = sourceRefSectionForTitle(refs, sectionKey);
+  if (!section) return "";
+  const turns = new Map(refs.turns.map(turn => [turn.turn_id, turn]));
+  return `<div class="provider-note-source-prose" data-note-source-prose data-section="${escapeText(sectionKey)}"><ul class="provider-note-source-sentences">
+    ${section.sentences.map((sentence, index) => {
+      const body = sentence.status === "quote_fallback"
+        ? `<blockquote data-sentence-status="quote_fallback">${escapeText(sentence.text)}</blockquote>`
+        : `<p data-sentence-status="${escapeText(sentence.status)}">${escapeText(sentence.text)}</p>`;
+      const review = sentence.status === "review_required"
+        ? `<p role="status" data-review-required="">Review required</p>` : "";
+      const panelTurns = sentence.turn_ids.flatMap(id => {
+        const turn = turns.get(id);
+        return turn ? [turn] : [];
+      });
+      const panel = `<div hidden data-note-source-panel id="note-source-panel-${escapeText(sectionKey)}-${index}">
+        ${panelTurns.length ? panelTurns.map(turn => `<figure data-turn-id="${escapeText(turn.turn_id)}"><figcaption>${escapeText(turn.speaker)}</figcaption><blockquote>${escapeText(turn.text)}</blockquote></figure>`).join("")
+          : `<p>No source turns available.</p>`}
+      </div>`;
+      return `<li data-sentence-index="${index}" data-sentence-status="${escapeText(sentence.status)}">${body}${review}
+        <div class="provider-note-source-matches"><button type="button" data-note-source-sentence="${index}" data-note-source-section="${escapeText(sectionKey)}" aria-label="Source for: ${escapeText(sentence.text)}" aria-expanded="false" aria-controls="note-source-panel-${escapeText(sectionKey)}-${index}">Source</button></div>
+        ${panel}</li>`;
+    }).join("")}
+  </ul></div>`;
 }
 
 function centerWithin(pane: HTMLElement, target: Element): void {
