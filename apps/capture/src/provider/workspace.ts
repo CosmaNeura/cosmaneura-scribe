@@ -1182,8 +1182,17 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     if (!authorized(n)) return;
     show(`<h1>Your visit note</h1><p>${preferred ? "Your default template is selected. You can choose another before opening the note." : "The English transcript is ready. Choose your note template."}</p>
       <label>Template<select name="schema"><option value="">Choose a template</option>${templates.map(t => `<option value="${escape(t.schema_ref)}"${t.schema_ref === preferred ? " selected" : ""}>${escape(t.note_type)}</option>`).join("")}</select></label>
-      <button data-workspace-action="read">Open note</button>
+      <button data-workspace-action="read"${preferred ? "" : " disabled"}>Open note</button>
+      <p data-open-note-hint${preferred ? " hidden" : ""}>Pick a template first</p>
       <button data-workspace-action="core">Open the dashboard</button>`);
+    const schemaSelect = content.querySelector<HTMLSelectElement>('[name="schema"]');
+    const openNoteButton = content.querySelector<HTMLButtonElement>('[data-workspace-action="read"]');
+    const openNoteHint = content.querySelector<HTMLElement>("[data-open-note-hint]");
+    schemaSelect?.addEventListener("change", () => {
+      const picked = templates.some(t => t.schema_ref === schemaSelect.value);
+      if (openNoteButton) openNoteButton.disabled = !picked;
+      if (openNoteHint) openNoteHint.hidden = picked;
+    });
   }
   const showUpdatedPreparation = (): void => {
     const retained = activeNotePreparation(progress());
@@ -1863,7 +1872,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
           // a lost reply is recovered without resubmitting any attestation.
           await admit("renew"); break;
         }
-        case "read": currentSchema = input("schema"); requireValue(templates.some(t => t.schema_ref === currentSchema)); await readNote(false); if (prepareSelectedTemplate && draft?.status === "not_prepared") { prepareSelectedTemplate = false; await readNote(true); } break;
+        case "read": currentSchema = input("schema"); if (content.querySelector<HTMLButtonElement>('[data-workspace-action="read"]')?.disabled || !templates.some(t => t.schema_ref === currentSchema)) return; await readNote(false); if (prepareSelectedTemplate && draft?.status === "not_prepared") { prepareSelectedTemplate = false; await readNote(true); } break;
         case "generate": await readNote(true); break;
         case "prepare-updated-note": await readNote(true, true); break;
         case "retry-updated-note": await readNote(true, false, true); break;
