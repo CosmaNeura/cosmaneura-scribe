@@ -93,7 +93,7 @@ it("accepts a valid version-1 source-refs payload and rejects extras or wrong ve
 
 it("keeps the existing draft parser closed on its exact key set", async () => {
   const { draft } = await draftFixture();
-  await expect(parseDraft({ ...draft, source_refs: sample } as unknown as typeof draft, session, schema, draft.reviewed_source))
+  await expect(parseDraft({ ...draft, source_refs: sample }, session, schema, draft.reviewed_source))
     .rejects.toThrow();
   const save = pendingSave(draft, draft.fields!);
   expect(save.edit.fields).toEqual(draft.fields);
