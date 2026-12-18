@@ -93,9 +93,15 @@ describe("purgeLocalClinicalData", () => {
 
   it("H8: IDB delete rejects blocked/unsupported; allSettled throws", async () => {
     const deleted: string[] = [];
-    await deleteProviderFlowDatabases({
+    const nameA = `scribe-provider-flow:v1:${accountA}:${workspace}`;
+    const nameB = `scribe-provider-flow:v1:${accountB}:${workspace}`;
+    const deleteScoped = deleteProviderFlowDatabases as (
+      factory: IDBFactory, accountId: string,
+    ) => Promise<void>;
+    // The deleting account id is part of the call. A shared visit-flow prefix is not enough.
+    await deleteScoped({
       databases: async () => [
-        { name: "scribe-provider-flow:v1:a" }, { name: "other" }, { name: "scribe-provider-flow:v1:b" },
+        { name: nameA }, { name: "other" }, { name: nameB },
       ],
       deleteDatabase: (name: string) => {
         deleted.push(name);
@@ -104,16 +110,16 @@ describe("purgeLocalClinicalData", () => {
           set onerror(_h: () => void) {}, set onblocked(_h: () => void) {}, error: null,
         };
       },
-    } as unknown as IDBFactory);
-    expect(deleted).toEqual(["scribe-provider-flow:v1:a", "scribe-provider-flow:v1:b"]);
+    } as unknown as IDBFactory, accountA);
     await expect(deleteProviderFlowDatabases(undefined)).rejects.toThrow(/clinical_idb_databases_unsupported/);
-    await expect(deleteProviderFlowDatabases({
-      databases: async () => [{ name: "scribe-provider-flow:v1:z" }],
+    await expect(deleteScoped({
+      databases: async () => [{ name: nameA }],
       deleteDatabase: () => ({
         set onsuccess(_h: () => void) {}, set onerror(_h: () => void) {},
         set onblocked(h: () => void) { queueMicrotask(h); }, error: null,
       }),
-    } as unknown as IDBFactory)).rejects.toThrow(/idb_delete_blocked/);
+    } as unknown as IDBFactory, accountA)).rejects.toThrow(/idb_delete_blocked/);
+    expect(deleted).toEqual([nameA]);
     const { purgeLocalClinicalWithFlowDatabases } = await import("./purge-local-clinical");
     await expect(purgeLocalClinicalWithFlowDatabases(
       async () => undefined, undefined,
