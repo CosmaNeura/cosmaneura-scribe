@@ -29,27 +29,27 @@ export function recordingPreparationMarkup(options: { isIOS: boolean; language: 
       <p data-preflight-window-help role="status"></p></div>`}
     <p class="provider-start-help" data-recording-guidance></p>
     </div><div class="provider-start-action">
-    <nav class="provider-consent-progress" data-consent-progress aria-label="Consent steps">
-      <ol>
+    <nav class="provider-consent-progress provider-audio-summary" data-consent-progress aria-label="Consent steps">
+      <ol style="display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0;padding:0;list-style:none">
         <li data-consent-step="1"><span aria-hidden="true">1</span> Read script</li>
         <li data-consent-step="2"><span aria-hidden="true">2</span> Confirm consent</li>
         <li data-consent-step="3"><span aria-hidden="true">3</span> Start recording</li>
       </ol>
     </nav>
-    <div class="provider-language-toggle" data-language-toggle>
-      <label class="provider-preparation-label" for="provider-language-toggle">Language</label>
-      <select id="provider-language-toggle" name="language" data-language-toggle-select aria-label="Visit language EN or ES">
+    <p class="provider-audio-summary" data-language-toggle>
+      <label for="provider-language-toggle" style="display:inline;margin:0">EN/ES</label>
+      <select id="provider-language-toggle" name="language" data-language-toggle-select aria-label="Visit language EN or ES" style="width:auto;min-height:44px">
         <option value="en-US"${options.language === "en-US" ? " selected" : ""}>EN</option>
         <option value="en-US+es-US"${options.language === "en-US+es-US" ? " selected" : ""}>ES</option>
       </select>
-    </div>
+    </p>
     <p class="provider-preparation-label">Ask the patient:</p><blockquote class="provider-consent-script" data-consent-script></blockquote>
-    <label class="provider-consent"><input name="consent" type="checkbox">The patient said yes</label>
     <div class="provider-mic-check" data-mic-check>
       <p class="provider-preparation-label">Microphone check</p>
-      <div class="provider-preparation-check"><span data-preflight-verdict role="status">Checking recording access…</span></div>
+      <p class="provider-preparation-check"><span data-preflight-verdict role="status">Checking recording access…</span></p>
       <p class="provider-mic-check-hint">Uses the same readiness check as recording access. Live microphone levels appear after Start recording.</p>
     </div>
+    <label class="provider-consent"><input name="consent" type="checkbox">The patient said yes</label>
     <button data-workspace-action="prepare" aria-describedby="provider-start-consent" disabled>Start recording</button>
     <p class="provider-consent-explanation" id="provider-start-consent">${options.consentPreparation ? "Confirming consent prepares secure recording. Choose Start recording to turn on the microphone." : "Recording starts after you confirm consent."}</p>
     <p data-recording-preparation-status role="status" hidden></p>

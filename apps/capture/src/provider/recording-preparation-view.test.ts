@@ -77,8 +77,9 @@ it("places a mic-level readiness check before the start button", () => {
   const mic = html.indexOf("data-mic-check");
   const consent = html.indexOf('name="consent"');
   const start = html.indexOf('data-workspace-action="prepare"');
-  expect(mic).toBeGreaterThan(consent);
+  expect(mic).toBeGreaterThan(-1);
   expect(mic).toBeLessThan(start);
+  expect(consent).toBeLessThan(start);
   // No live pre-consent level meter hook in this view; readiness uses data-preflight-verdict.
   expect(html).not.toContain("data-preflight-level");
   expect(html).not.toContain("Speak to check");
