@@ -97,6 +97,16 @@ describe("fresh desktop preparation metadata", () => {
     expect(f.request.mock.calls[0]![1].operation).toEqual({ kind: "creator_review" });
     await f.bff.getAudioEncryptionKey(); expect(f.request).toHaveBeenCalledTimes(2);
   });
+  it("accepts an ML-KEM-1024 encapsulation key for a new recording", async () => {
+    const f = fixture();
+    const key = { algorithm: "ML-KEM-1024", key_version: "synthetic-key",
+      ml_kem_1024_encapsulation_key: "A".repeat(2091), public_jwk: f.key.public_jwk };
+    const bff = new DesktopPreparationBff(new CoreCaptureClient(scope, f.request, f.abort.signal), sessionId,
+      { schema_version: "1.0", review: f.review, encryption_key: key, capabilities: f.capabilities });
+    expect(await bff.authorizePreparation(true)).toEqual({ sessionId, status: "created" });
+    expect(await bff.getAudioEncryptionKey()).toEqual(key);
+    expect(f.request).not.toHaveBeenCalled();
+  });
   it("refuses a foreign session and clears metadata after a cancelled consumer", async () => {
     const f = fixture(), preparation = f.bff.authorizePreparation(true); f.resolve(); await preparation;
     await expect(f.bff.getCapabilities(crypto.randomUUID())).rejects.toThrow();
