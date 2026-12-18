@@ -35,6 +35,7 @@ import { PrivateNoteSession } from "./private-note-session";
 import "./private-note-editor";
 import type { PrivateNoteEditor } from "./private-note-editor";
 import { draftSaveState, noteConversationView, noteView } from "./note-view";
+import { alignNoteReviewEntry } from "./note-review-entry";
 import { bindNoteSections } from "./note-sections";
 import { NoteAutosave } from "./note-autosave";
 import { PatientListObserver } from "./patient-list-observer";
@@ -1469,7 +1470,7 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     };
     // A newly opened note must not inherit the previous screen's scroll offset.
     // Leave existing note/Conversation editing positions to their restoration path.
-    if (enteringNote) content.querySelector(".provider-note")?.scrollIntoView({ block: "start", behavior: "instant" });
+    if (enteringNote) alignNoteReviewEntry(content);
   };
   const setNoteView = (transcript: boolean, rememberPosition = true): void => {
     const note = content.querySelector<HTMLElement>(".provider-note");

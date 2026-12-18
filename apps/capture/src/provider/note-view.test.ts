@@ -1,6 +1,9 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { draftSaveState, noteView } from "./note-view";
+import { alignNoteReviewEntry } from "./note-review-entry";
 import type { CoreDraft } from "./core-notes";
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 it("prioritizes clinical display without changing original form indices and escapes patient and note text", () => {
   const value = { note_type: "Example", field_order: ["Plan", "Subjective"], fields: { Plan: "<script>bad</script>", Subjective: "Example" }, reviewed_source: {} } as unknown as CoreDraft;
@@ -19,6 +22,48 @@ it("prioritizes clinical display without changing original form indices and esca
   expect(view).toContain('class="provider-note-mobile-context">&lt;patient&gt;</p>');
   expect(view).toContain('data-note-save-state role="status" aria-atomic="true">Draft saved');
   expect(view).toContain("Review the note, then save it for the dashboard.");
+  // Production CSP is style-src 'self'; note review chrome must stay stylesheet-only.
+  expect(view).toContain('class="provider-save-bar provider-note-actions"');
+  expect(view).toContain('class="provider-note-heading"');
+  expect(view).not.toMatch(/\sstyle\s*=/u);
+});
+
+it("resets note-review entry scroll through globalThis.scrollTo and parks a clipped heading", () => {
+  const scrollTo = vi.fn();
+  vi.stubGlobal("scrollTo", scrollTo);
+  vi.stubGlobal("scrollY", 240);
+  vi.stubGlobal("innerHeight", 360);
+  vi.stubGlobal("getComputedStyle", () => ({ top: "47px" }));
+  const heading = { getBoundingClientRect: () => ({ top: 280, bottom: 420, height: 140 }) };
+  const actions = { getBoundingClientRect: () => ({ top: 180, bottom: 260, height: 80 }) };
+  const content = {
+    querySelector: (selector: string) => {
+      if (selector === ".provider-note-heading") return heading;
+      if (selector === ".provider-note-actions") return actions;
+      return null;
+    },
+  };
+  alignNoteReviewEntry(content as unknown as ParentNode);
+  expect(scrollTo).toHaveBeenNthCalledWith(1, { top: 0, left: 0, behavior: "instant" });
+  expect(scrollTo).toHaveBeenNthCalledWith(2, { top: Math.max(0, 240 + 280 - (47 + 80 + 12)), left: 0, behavior: "instant" });
+});
+
+it("keeps note-review entry at the page top when the patient title already fits below the save bar", () => {
+  const scrollTo = vi.fn();
+  vi.stubGlobal("scrollTo", scrollTo);
+  vi.stubGlobal("scrollY", 0);
+  vi.stubGlobal("innerHeight", 844);
+  const heading = { getBoundingClientRect: () => ({ top: 180, bottom: 220, height: 40 }) };
+  const actions = { getBoundingClientRect: () => ({ top: 100, bottom: 160, height: 60 }) };
+  const content = {
+    querySelector: (selector: string) => {
+      if (selector === ".provider-note-heading") return heading;
+      if (selector === ".provider-note-actions") return actions;
+      return null;
+    },
+  };
+  alignNoteReviewEntry(content as unknown as ParentNode);
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0, left: 0, behavior: "instant" });
 });
 
 it("distinguishes draft saving and failed or uncertain saves from acknowledged storage", () => {

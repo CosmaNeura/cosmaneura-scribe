@@ -159,8 +159,10 @@ html:has(.provider-workspace) { min-width:320px; }
 .provider-save-bar>div { display:flex; flex-wrap:wrap; gap:12px; }
 /* Keep the one dashboard action reachable without scrolling through editors. */
 html:has(.provider-note) { min-width:320px; }
+/* Full-width safe-area cover at the viewport top so scrolled content cannot bleed behind the status bar, including side gutters. */
+html:has(.provider-note)::before { content:""; position:fixed; top:0; left:0; right:0; height:env(safe-area-inset-top,0px); background:#f1f5f2; pointer-events:none; z-index:3; }
 .provider-note { scroll-margin-top:env(safe-area-inset-top,0px); }
-.provider-note-actions { position:sticky; top:env(safe-area-inset-top,0px); z-index:3; padding:6px 0; margin-bottom:12px; background:#f1f5f2; border-bottom:1px solid var(--scribe-border); }
+.provider-note-actions { position:sticky; top:env(safe-area-inset-top,0px); z-index:3; padding:8px 0; margin-bottom:16px; background:#f1f5f2; border-bottom:1px solid var(--scribe-border); }
 .provider-note-review-help { color:var(--scribe-muted); font-size:16px; }
 .provider-note-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:24px; align-items:start; }
 .provider-note-editor { min-width:0; }
