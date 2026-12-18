@@ -1468,11 +1468,27 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       stopTranscriptTools(); content.removeEventListener("input", noteChanged); content.removeEventListener("focusin", rememberEditorField);
     };
     // A newly opened note must not inherit the previous screen's scroll offset.
-    // Reset to the page top instead of scrollIntoView on the note: with a sticky
-    // save bar using top: env(safe-area-inset-top), scrollIntoView(block:start)
-    // can pin the bar over the patient title when scroll-margin is ineffective.
+    // Start at the page top so the sticky save bar does not cover the patient
+    // title. Short viewports may still need a bounded scroll that parks the
+    // heading below the stuck bar without letting the bar clip the title.
     // Leave existing note/Conversation editing positions to their restoration path.
-    if (enteringNote) globalThis.scrollTo?.({ top: 0, left: 0, behavior: "instant" });
+    if (enteringNote) {
+      globalThis.scrollTo?.({ top: 0, left: 0, behavior: "instant" });
+      const heading = content.querySelector<HTMLElement>(".provider-note-heading");
+      const actions = content.querySelector<HTMLElement>(".provider-note-actions");
+      if (heading && actions && typeof heading.getBoundingClientRect === "function"
+        && typeof actions.getBoundingClientRect === "function" && typeof globalThis.innerHeight === "number") {
+        const headingBox = heading.getBoundingClientRect();
+        const barBox = actions.getBoundingClientRect();
+        const fullyVisible = headingBox.top >= barBox.bottom && headingBox.bottom <= globalThis.innerHeight;
+        if (!fullyVisible) {
+          const stickyTop = typeof getComputedStyle === "function" ? Number.parseFloat(getComputedStyle(actions).top) || 0 : 0;
+          const targetTop = stickyTop + barBox.height + 12;
+          const nextTop = Math.max(0, (globalThis.scrollY ?? 0) + headingBox.top - targetTop);
+          globalThis.scrollTo?.({ top: nextTop, left: 0, behavior: "instant" });
+        }
+      }
+    }
   };
   const setNoteView = (transcript: boolean, rememberPosition = true): void => {
     const note = content.querySelector<HTMLElement>(".provider-note");
