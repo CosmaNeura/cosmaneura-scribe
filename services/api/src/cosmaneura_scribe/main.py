@@ -176,6 +176,9 @@ app = FastAPI(
     title="Cosmaneura Scribe API",
     version="0.1.0",
     description="Consent-gated clinical audio custody and transcript handoff.",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 consent_policy = ConsentPolicy()
