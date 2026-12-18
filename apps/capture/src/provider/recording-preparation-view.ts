@@ -18,7 +18,6 @@ export function recordingPreparationMarkup(options: { isIOS: boolean; language: 
       <button type="button" data-preparation-audio="meeting" aria-pressed="${options.audio === "meeting"}"><strong>On a video call</strong><small>Zoom, Google Meet or similar</small></button></div>`}
     <select name="modality" hidden><option value="in_person"${options.modality === "in_person" ? " selected" : ""}>In person</option><option value="virtual"${options.modality === "virtual" ? " selected" : ""}>Video call</option><option value="phone"${options.modality === "phone" ? " selected" : ""}>Phone call</option></select>
     ${options.isIOS ? '' : `<select name="desktop-audio" hidden><option value="microphone"${options.audio === "microphone" ? " selected" : ""}>Microphone</option><option value="meeting"${options.audio === "meeting" ? " selected" : ""}>Microphone and call audio</option></select>`}
-    <div class="provider-preparation-check"><span data-preflight-verdict role="status">Checking recording access…</span></div>
     <div class="provider-required-access" data-preflight-required-access hidden>
       <p data-preflight-access-help role="status"></p>
       <button type="button" class="provider-text-link" data-preflight-access>Check recording access</button>
@@ -30,20 +29,38 @@ export function recordingPreparationMarkup(options: { isIOS: boolean; language: 
       <p data-preflight-window-help role="status"></p></div>`}
     <p class="provider-start-help" data-recording-guidance></p>
     </div><div class="provider-start-action">
+    <nav class="provider-consent-progress" data-consent-progress aria-label="Consent steps">
+      <ol>
+        <li data-consent-step="1"><span aria-hidden="true">1</span> Read script</li>
+        <li data-consent-step="2"><span aria-hidden="true">2</span> Confirm consent</li>
+        <li data-consent-step="3"><span aria-hidden="true">3</span> Start recording</li>
+      </ol>
+    </nav>
+    <div class="provider-language-toggle" data-language-toggle>
+      <label class="provider-preparation-label" for="provider-language-toggle">Language</label>
+      <select id="provider-language-toggle" name="language" data-language-toggle-select aria-label="Visit language EN or ES">
+        <option value="en-US"${options.language === "en-US" ? " selected" : ""}>EN</option>
+        <option value="en-US+es-US"${options.language === "en-US+es-US" ? " selected" : ""}>ES</option>
+      </select>
+    </div>
     <p class="provider-preparation-label">Ask the patient:</p><blockquote class="provider-consent-script" data-consent-script></blockquote>
     <label class="provider-consent"><input name="consent" type="checkbox">The patient said yes</label>
+    <div class="provider-mic-check" data-mic-check>
+      <p class="provider-preparation-label">Microphone check</p>
+      <div class="provider-preparation-check"><span data-preflight-verdict role="status">Checking recording access…</span></div>
+      <p class="provider-mic-check-hint">Uses the same readiness check as recording access. Live microphone levels appear after Start recording.</p>
+    </div>
     <button data-workspace-action="prepare" aria-describedby="provider-start-consent" disabled>Start recording</button>
     <p class="provider-consent-explanation" id="provider-start-consent">${options.consentPreparation ? "Confirming consent prepares secure recording. Choose Start recording to turn on the microphone." : "Recording starts after you confirm consent."}</p>
     <p data-recording-preparation-status role="status" hidden></p>
     <button class="provider-text-link" data-workspace-action="cancel-recording-action" hidden>Cancel</button>
     </div>
     <details class="provider-preparation-details" data-preflight-details><summary>Recording access and microphone details</summary>
-      <p data-preflight-details-help>Microphone levels appear after consent and recording starts.</p>
+      <p data-preflight-details-help>Microphone readiness is shown in the Microphone check above. Live levels appear after consent and recording starts.</p>
       <button type="button" class="provider-text-link" data-preflight-access-optional hidden>Check recording access</button>
     </details>
-    <dialog class="provider-audio-dialog" data-audio-settings aria-labelledby="provider-audio-title"><h2 id="provider-audio-title">Language and microphone</h2>
-      <div class="provider-recording-fields"><label>What language is the visit in?<select name="language"><option value="en-US"${options.language === "en-US" ? " selected" : ""}>English · note in English</option><option value="en-US+es-US"${options.language === "en-US+es-US" ? " selected" : ""}>Spanish and English · note in English</option></select></label>
-      <label>Which microphone?<select data-preflight-input><option value="">Checking available microphones…</option></select></label><input name="microphone" value="built_in" type="hidden"></div>
-      <p>Scribe remembers your settings for next time.</p><button class="provider-primary" type="button" data-audio-done>Done</button></dialog>
+    <dialog class="provider-audio-dialog" data-audio-settings aria-labelledby="provider-audio-title"><h2 id="provider-audio-title">Microphone</h2>
+      <div class="provider-recording-fields"><label>Which microphone?<select data-preflight-input><option value="">Checking available microphones…</option></select></label><input name="microphone" value="built_in" type="hidden"></div>
+      <p>Scribe remembers your settings for next time. Use EN/ES on the consent screen for visit language.</p><button class="provider-primary" type="button" data-audio-done>Done</button></dialog>
   </section><p class="provider-support">Still stuck? Email <a href="mailto:dev@cosmaneura.com">dev@cosmaneura.com</a></p>`;
 }
