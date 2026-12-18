@@ -79,8 +79,12 @@ export function mountNativeProviderIOSApplication(root: HTMLElement, options: Om
   return mountProviderApplication(root, {
     session: native,
     cancellation: nativeScribeCancellation(native),
-    purgeLocalClinicalData: async () => {
+    clinicalAccountId: resolveClinicalAccountId,
+    purgeLocalClinicalData: async (deletedAccountId?: string) => {
       const accountId = await resolveClinicalAccountId();
+      if (deletedAccountId !== undefined && deletedAccountId.toLowerCase() !== accountId) {
+        throw new Error("clinical_account_changed");
+      }
       await purgeLocalClinicalData(clinicalStoresFromKeys({
         accountId,
         list: async () => (await SecureQueue.list()).keys,
