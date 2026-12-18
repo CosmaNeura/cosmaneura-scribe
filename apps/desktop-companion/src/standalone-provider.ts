@@ -60,7 +60,7 @@ export async function openStandaloneProvider(runtime: PackagedRuntime): Promise<
     if (reply.status !== 200 || typeof reply.body !== "string") {
       throw new Error("desktop_clinical_scope_unavailable");
     }
-    const catalog = object(JSON.parse(reply.body));
+    const catalog: Record<string, unknown> = { ...object(JSON.parse(reply.body)), accountIdentitySHA256: state.accountIdentitySHA256 };
     // Catalog revision is the catalog's own field, not auth revision.
     if (typeof catalog.recoveryScope === "string") lastRecoveryScope = catalog.recoveryScope;
     return catalog;
