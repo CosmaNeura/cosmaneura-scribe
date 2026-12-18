@@ -1468,8 +1468,11 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
       stopTranscriptTools(); content.removeEventListener("input", noteChanged); content.removeEventListener("focusin", rememberEditorField);
     };
     // A newly opened note must not inherit the previous screen's scroll offset.
+    // Reset to the page top instead of scrollIntoView on the note: with a sticky
+    // save bar using top: env(safe-area-inset-top), scrollIntoView(block:start)
+    // can pin the bar over the patient title when scroll-margin is ineffective.
     // Leave existing note/Conversation editing positions to their restoration path.
-    if (enteringNote) content.querySelector(".provider-note")?.scrollIntoView({ block: "start", behavior: "instant" });
+    if (enteringNote) globalThis.scrollTo?.({ top: 0, left: 0, behavior: "instant" });
   };
   const setNoteView = (transcript: boolean, rememberPosition = true): void => {
     const note = content.querySelector<HTMLElement>(".provider-note");

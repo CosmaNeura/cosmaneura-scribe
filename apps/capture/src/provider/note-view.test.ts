@@ -19,6 +19,10 @@ it("prioritizes clinical display without changing original form indices and esca
   expect(view).toContain('class="provider-note-mobile-context">&lt;patient&gt;</p>');
   expect(view).toContain('data-note-save-state role="status" aria-atomic="true">Draft saved');
   expect(view).toContain("Review the note, then save it for the dashboard.");
+  // Production CSP is style-src 'self'; note review chrome must stay stylesheet-only.
+  expect(view).toContain('class="provider-save-bar provider-note-actions"');
+  expect(view).toContain('class="provider-note-heading"');
+  expect(view).not.toMatch(/\sstyle\s*=/u);
 });
 
 it("distinguishes draft saving and failed or uncertain saves from acknowledged storage", () => {
