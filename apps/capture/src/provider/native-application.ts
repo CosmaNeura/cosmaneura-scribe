@@ -106,6 +106,14 @@ export function mountNativeProviderIOSApplication(root: HTMLElement, options: Om
       const after = await native.getState();
       if (signal.aborted || after.phase !== "ready" || after.revision !== before.revision) throw new Error("provider_session_unavailable");
     },
+    openPrivacyPolicy: async signal => {
+      const before = await native.getState();
+      if (signal.aborted || before.phase !== "ready") throw new Error("provider_session_unavailable");
+      // Same openProviderCore → SFSafariViewController path as practice setup / dashboard (#593).
+      await native.openProviderCore({ destination: "privacy" });
+      const after = await native.getState();
+      if (signal.aborted || after.phase !== "ready" || after.revision !== before.revision) throw new Error("provider_session_unavailable");
+    },
     supportsRecorderStopReauthentication: true,
     recordingOpen: listener => subscribeIOSRecordingOpen(native, listener),
     ...(typeof native.deleteAccount === "function" ? {

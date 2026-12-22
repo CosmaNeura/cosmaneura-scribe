@@ -8,7 +8,7 @@ export interface AccountSelfDeleteSuccess {
 }
 export type AccountSelfDeleteResult =
   | AccountSelfDeleteSuccess
-  | { readonly outcome: "unauthorized" | "gone" | "unavailable" | "retryable" | "recording_active" };
+  | { readonly outcome: "unauthorized" | "gone" | "unavailable" | "retryable" | "recording_active" | "reauth_required" };
 export type AccountSelfDeletePhase =
   | "confirming" | "submitting" | "failed" | "clearing" | "complete" | "local_clear_failed" | "closed";
 export type AccountSelfDeleteCompletion = "deleted" | "session_expired" | "gone" | "local_clear_failed";
@@ -33,6 +33,7 @@ const MESSAGES = {
   unavailable: "Account deletion isn't available yet, contact support",
   retryable: "Account deletion is temporarily unavailable. Try again.",
   keepSession: "Account deletion failed. Your account is still signed in. Try again or contact support.",
+  reauthRequired: "For security, sign out, sign in again, then delete your account.",
   localClearFailed:
     "Your Cosmaneura account was deleted, but this device could not finish signing out. Tap Done, then Retry sign out.",
   sessionExpired: "Your session has expired. You are signed out.",
@@ -54,6 +55,7 @@ function deletedSuccess(
 
 export function interpretAccountSelfDeleteResponse(status: number, body: unknown): AccountSelfDeleteResult {
   if (status === 401) return { outcome: "unauthorized" };
+  if (status === 403) return { outcome: "reauth_required" };
   if (status === 410) return { outcome: "gone" };
   if (status === 404) return { outcome: "unavailable" };
   if (status === 503) return { outcome: "retryable" };
@@ -68,7 +70,8 @@ export function interpretAccountSelfDeleteBridge(value: unknown): AccountSelfDel
   const row = value as Record<string, unknown>, keys = Object.keys(row);
   if (keys.length === 1) {
     for (const [k, o] of [["unauthorized", "unauthorized"], ["gone", "gone"], ["unavailable", "unavailable"],
-      ["retryable", "retryable"], ["recordingActive", "recording_active"]] as const) {
+      ["retryable", "retryable"], ["recordingActive", "recording_active"],
+      ["reauthRequired", "reauth_required"]] as const) {
       if (row[k] === true) return { outcome: o };
     }
   }
@@ -129,6 +132,10 @@ export function accountSelfDelete(
         }
         if (result.outcome === "recording_active") {
           publish(base("failed", { confirmation: CONFIRM, error: MESSAGES.recordingActive })); return;
+        }
+        // 403: sign-in older than 10 minutes — stay signed in; user must sign out and back in.
+        if (result.outcome === "reauth_required") {
+          publish(base("failed", { confirmation: CONFIRM, error: MESSAGES.reauthRequired })); return;
         }
         // 401 is never a delete: keepSession copy + re-auth (clear credentials), no clinical wipe.
         if (result.outcome === "unauthorized") {

@@ -3,8 +3,12 @@ import Foundation
 public enum AccountSelfDeleteContract {
     public enum Outcome: Equatable, Sendable {
         case deleted(status: String, practiceLeftOwnerless: Bool, clerkIdentityRemoved: Bool)
-        case unauthorized, gone, unavailable, retryable, recordingActive, rejected
+        case unauthorized, gone, unavailable, retryable, recordingActive, reauthRequired, rejected
     }
+
+    /// User-visible copy when DELETE /v1/me/account returns 403 (sign-in older than 10 minutes).
+    public static let reauthRequiredMessage =
+        "For security, sign out, sign in again, then delete your account."
     public static func allowsCoreOrigin(_ origin: String) -> Bool {
         origin == "https://staging-app.cosmaneura.com" || origin == "https://app.cosmaneura.com"
             || isExactLocalhostHTTP(origin)
@@ -36,6 +40,7 @@ public enum AccountSelfDeleteContract {
     public static func interpret(statusCode: Int, body: Data?) -> Outcome {
         switch statusCode {
         case 401: return .unauthorized
+        case 403: return .reauthRequired
         case 410: return .gone
         case 404: return .unavailable
         case 503: return .retryable
@@ -64,6 +69,7 @@ public enum AccountSelfDeleteContract {
         case .unavailable: return ["unavailable": true]
         case .retryable: return ["retryable": true]
         case .recordingActive: return ["recordingActive": true]
+        case .reauthRequired: return ["reauthRequired": true]
         case .rejected: return nil
         }
     }

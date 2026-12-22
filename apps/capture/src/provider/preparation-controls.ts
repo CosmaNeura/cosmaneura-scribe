@@ -1,4 +1,4 @@
-import { consentScript } from "./recording-preparation-view";
+import { consentScript, secureProcessingCopy } from "./recording-preparation-view";
 import { type AudioPreflightSnapshot, type ProviderAudioPreflight } from "./audio-preflight";
 import type { ProviderPreferences } from "./provider-preferences";
 
@@ -46,7 +46,10 @@ export function bindPreparationControls(root: HTMLElement, options: { isIOS: boo
     const start = root.querySelector<HTMLButtonElement>('[data-workspace-action="prepare"]')!;
     start.disabled = !root.querySelector<HTMLInputElement>('[name="consent"]')?.checked || !ready();
     if (options.onConsent) root.querySelector<HTMLInputElement>('[name="consent"]')!.disabled = !ready();
-    root.querySelector<HTMLElement>("[data-consent-script]")!.textContent = `“${consentScript(value("language") !== "en-US", video)}”`;
+    const spanish = value("language") !== "en-US";
+    root.querySelector<HTMLElement>("[data-consent-script]")!.textContent = `“${consentScript(spanish, video)}”`;
+    const secure = root.querySelector<HTMLElement>("[data-secure-processing]");
+    if (secure) secure.textContent = secureProcessingCopy(spanish);
     const device = snapshot?.inputDevices.find(input => input.id === snapshot?.selectedInputId);
     const deferredIOSInput = options.isIOS && snapshot?.status === "ready" && !snapshot.inputDevices.length;
     root.querySelector<HTMLElement>("[data-audio-summary]")!.textContent = `${value("language") === "en-US" ? "English" : "Spanish and English · note in English"} · ${device?.label ?? (deferredIOSInput ? "System microphone" : "Microphone")}`;

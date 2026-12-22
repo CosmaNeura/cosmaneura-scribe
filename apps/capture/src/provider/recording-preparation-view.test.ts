@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { consentScript, recordingPreparationMarkup } from "./recording-preparation-view";
+import { consentScript, recordingPreparationMarkup, secureProcessingCopy } from "./recording-preparation-view";
 
 it("requires a fresh unchecked consent confirmation for each start screen", () => {
   const html = recordingPreparationMarkup({ isIOS: true, language: "en-US", modality: "in_person", audio: "microphone" });
@@ -59,6 +59,21 @@ it("uses the requested room/call consent scripts and Spanish wording", () => {
   expect(consentScript(false, true)).toContain("record our call");
   expect(consentScript(true, true)).toContain("grabar nuestra llamada");
   expect(consentScript(true, false)).toContain("usar una grabadora");
+});
+
+it("states that recording is securely processed to draft the note (EN and ES)", () => {
+  const en = recordingPreparationMarkup({ isIOS: true, language: "en-US", modality: "in_person", audio: "microphone" });
+  expect(en).toContain('data-secure-processing');
+  expect(en).toContain("Your recording is securely processed to draft the note.");
+  expect(secureProcessingCopy(false)).toBe("Your recording is securely processed to draft the note.");
+  const es = recordingPreparationMarkup({ isIOS: true, language: "en-US+es-US", modality: "in_person", audio: "microphone" });
+  expect(es).toContain("La grabación se procesa de forma segura para redactar la nota.");
+  expect(secureProcessingCopy(true)).toBe("La grabación se procesa de forma segura para redactar la nota.");
+  expect(en).toContain("1</span> Read script");
+  expect(en).toContain("2</span> Confirm consent");
+  expect(en).toContain("3</span> Start recording");
+  // Keep the extra sentence after Start so the 780×760 consent viewport still fits.
+  expect(en.indexOf('data-workspace-action="prepare"')).toBeLessThan(en.indexOf("data-secure-processing"));
 });
 
 it("shows a visible EN/ES language toggle on the consent screen", () => {

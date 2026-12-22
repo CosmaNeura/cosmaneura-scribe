@@ -46,6 +46,7 @@ describe("account self-delete interpret + flow", () => {
       status: "already_deleted", practice_left_ownerless: true, clerk_identity_removed: true,
     })).toMatchObject({ outcome: "deleted", practiceLeftOwnerless: true });
     expect(interpretAccountSelfDeleteResponse(401, null)).toEqual({ outcome: "unauthorized" });
+    expect(interpretAccountSelfDeleteResponse(403, null)).toEqual({ outcome: "reauth_required" });
     expect(interpretAccountSelfDeleteResponse(410, null)).toEqual({ outcome: "gone" });
     expect(interpretAccountSelfDeleteResponse(404, null)).toEqual({ outcome: "unavailable" });
     expect(interpretAccountSelfDeleteResponse(503, null)).toEqual({ outcome: "retryable" });
@@ -64,6 +65,7 @@ describe("account self-delete interpret + flow", () => {
       [{ unauthorized: true }, "unauthorized"], [{ gone: true }, "gone"],
       [{ unavailable: true }, "unavailable"], [{ retryable: true }, "retryable"],
       [{ recordingActive: true }, "recording_active"],
+      [{ reauthRequired: true }, "reauth_required"],
     ] as const) {
       expect(interpretAccountSelfDeleteBridge(payload)).toEqual({ outcome });
     }
@@ -94,6 +96,19 @@ describe("account self-delete interpret + flow", () => {
       phase: "failed", error: ACCOUNT_SELF_DELETE_MESSAGES.keepSession,
     });
     expect(unauthorized.flow.read().error).not.toMatch(/has been deleted/);
+    // 403: reauthRequired copy; stay signed in (no credential clear, no wipe).
+    const reauth = fixture({
+      client: { deleteAccount: vi.fn(async (): Promise<AccountSelfDeleteResult> => ({ outcome: "reauth_required" })) },
+    });
+    reauth.flow.confirm("DELETE"); await reauth.flow.submit();
+    expect(reauth.purgeLocalClinicalData).not.toHaveBeenCalled();
+    expect(reauth.clearLocalCredentials).not.toHaveBeenCalled();
+    expect(reauth.flow.read()).toMatchObject({
+      phase: "failed", error: ACCOUNT_SELF_DELETE_MESSAGES.reauthRequired,
+    });
+    expect(reauth.flow.read().error).toBe(
+      "For security, sign out, sign in again, then delete your account.",
+    );
     const gone = fixture({
       client: { deleteAccount: vi.fn(async (): Promise<AccountSelfDeleteResult> => ({ outcome: "gone" })) },
     });

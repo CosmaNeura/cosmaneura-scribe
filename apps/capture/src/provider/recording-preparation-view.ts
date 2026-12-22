@@ -8,6 +8,13 @@ export function consentScript(spanish: boolean, videoCall: boolean): string {
       : "I'm going to use a recorder so I can focus on you — is that okay?";
 }
 
+/** Clinician-facing copy on the consent screen; switches with EN/ES like the spoken script. */
+export function secureProcessingCopy(spanish: boolean): string {
+  return spanish
+    ? "La grabación se procesa de forma segura para redactar la nota."
+    : "Your recording is securely processed to draft the note.";
+}
+
 export function recordingPreparationMarkup(options: { isIOS: boolean; language: LanguageMode;
   modality: "in_person" | "virtual" | "phone"; audio: "microphone" | "meeting"; consentPreparation?: boolean }): string {
   return `<section class="provider-preparation${options.isIOS ? "" : " provider-preparation-desktop"}"><h1>Start recording</h1>
@@ -47,7 +54,7 @@ export function recordingPreparationMarkup(options: { isIOS: boolean; language: 
     <p class="provider-mic-check-hint">Uses the same readiness check as recording access. Live microphone levels appear after Start recording.</p>
     <label class="provider-consent"><input name="consent" type="checkbox">The patient said yes</label>
     <button data-workspace-action="prepare" aria-describedby="provider-start-consent" disabled>Start recording</button>
-    <p class="provider-consent-explanation" id="provider-start-consent">${options.consentPreparation ? "Confirming consent prepares secure recording. Choose Start recording to turn on the microphone." : "Recording starts after you confirm consent."}</p>
+    <p class="provider-consent-explanation" id="provider-start-consent">${options.consentPreparation ? "Confirming consent prepares secure recording. Choose Start recording to turn on the microphone." : "Recording starts after you confirm consent."} <span data-secure-processing>${secureProcessingCopy(options.language !== "en-US")}</span></p>
     <p data-recording-preparation-status role="status" hidden></p>
     <button class="provider-text-link" data-workspace-action="cancel-recording-action" hidden>Cancel</button>
     </div>

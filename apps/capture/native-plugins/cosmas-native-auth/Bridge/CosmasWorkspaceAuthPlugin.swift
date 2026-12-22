@@ -581,22 +581,32 @@ public final class CosmasWorkspaceAuthPlugin: CAPPlugin, @preconcurrency CAPBrid
         Task { @MainActor in
             guard self.providerRequestsAvailable, self.auth?.state().phase == .ready else { return Self.rejectProvider(call) }
             let revision = self.auth?.state().revision
-            let path: String
-            if Set(call.options.keys) == ["destination"], call.getString("destination") == "onboarding" {
-                path = "/onboarding"
-            } else if Set(call.options.keys) != ["appointmentRef"] { return Self.rejectProvider(call) }
-            else if let appointment = call.getString("appointmentRef"),
-               appointment.range(of: "^appointment_[0-7][0-9a-hjkmnp-tv-z]{25}$", options: .regularExpression) != nil {
-                path = "/notes/" + appointment
-            } else if call.options["appointmentRef"] is NSNull { path = "/notes" }
-            else { return Self.rejectProvider(call) }
+            let url: URL
+            if Set(call.options.keys) == ["destination"], call.getString("destination") == "privacy" {
+                // Account menu Privacy Policy — same SFSafariViewController path as Core links (#593).
+                guard let privacy = URL(string: "https://cosmaneura.com/privacy") else {
+                    return Self.rejectProvider(call)
+                }
+                url = privacy
+            } else {
+                let path: String
+                if Set(call.options.keys) == ["destination"], call.getString("destination") == "onboarding" {
+                    path = "/onboarding"
+                } else if Set(call.options.keys) != ["appointmentRef"] { return Self.rejectProvider(call) }
+                else if let appointment = call.getString("appointmentRef"),
+                   appointment.range(of: "^appointment_[0-7][0-9a-hjkmnp-tv-z]{25}$", options: .regularExpression) != nil {
+                    path = "/notes/" + appointment
+                } else if call.options["appointmentRef"] is NSNull { path = "/notes" }
+                else { return Self.rejectProvider(call) }
+                guard let configuration = Self.providerApplicationConfiguration(),
+                      let origin = configuration["coreOrigin"] as? String,
+                      let coreURL = URL(string: origin + path)
+                else { return Self.rejectProvider(call) }
+                url = coreURL
+            }
             #if os(iOS)
             // In-app SFSafariViewController only (Guideline 4). Never UIApplication.shared.open / Safari.
-            // Note-in-Core uses this same entry point, so it gets the same in-app browser.
-            guard let configuration = Self.providerApplicationConfiguration(),
-                  let origin = configuration["coreOrigin"] as? String,
-                  let url = URL(string: origin + path)
-            else { return Self.rejectProvider(call) }
+            // Note-in-Core and Privacy Policy share this same entry point / presenter.
             guard self.presentCoreInAppBrowser(url: url) else {
                 call.reject("The page could not be opened in the app", "provider_native_unavailable")
                 return
