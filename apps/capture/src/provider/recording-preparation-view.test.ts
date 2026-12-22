@@ -72,6 +72,8 @@ it("states that recording is securely processed to draft the note (EN and ES)", 
   expect(en).toContain("1</span> Read script");
   expect(en).toContain("2</span> Confirm consent");
   expect(en).toContain("3</span> Start recording");
+  // Keep the extra sentence after Start so the 780×760 consent viewport still fits.
+  expect(en.indexOf('data-workspace-action="prepare"')).toBeLessThan(en.indexOf("data-secure-processing"));
 });
 
 it("shows a visible EN/ES language toggle on the consent screen", () => {

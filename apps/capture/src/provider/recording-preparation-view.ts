@@ -49,13 +49,12 @@ export function recordingPreparationMarkup(options: { isIOS: boolean; language: 
       </select>
     </p>
     <p class="provider-preparation-label">Ask the patient:</p><blockquote class="provider-consent-script" data-consent-script></blockquote>
-    <p class="provider-consent-explanation" data-secure-processing>${secureProcessingCopy(options.language !== "en-US")}</p>
     <p class="provider-preparation-label" data-mic-check>Microphone check</p>
     <p class="provider-preparation-check"><span data-preflight-verdict role="status">Checking recording access…</span></p>
     <p class="provider-mic-check-hint">Uses the same readiness check as recording access. Live microphone levels appear after Start recording.</p>
     <label class="provider-consent"><input name="consent" type="checkbox">The patient said yes</label>
     <button data-workspace-action="prepare" aria-describedby="provider-start-consent" disabled>Start recording</button>
-    <p class="provider-consent-explanation" id="provider-start-consent">${options.consentPreparation ? "Confirming consent prepares secure recording. Choose Start recording to turn on the microphone." : "Recording starts after you confirm consent."}</p>
+    <p class="provider-consent-explanation" id="provider-start-consent">${options.consentPreparation ? "Confirming consent prepares secure recording. Choose Start recording to turn on the microphone." : "Recording starts after you confirm consent."} <span data-secure-processing>${secureProcessingCopy(options.language !== "en-US")}</span></p>
     <p data-recording-preparation-status role="status" hidden></p>
     <button class="provider-text-link" data-workspace-action="cancel-recording-action" hidden>Cancel</button>
     </div>
