@@ -33,6 +33,7 @@ export interface NativeProviderSession {
     readonly unavailable?: true;
     readonly retryable?: true;
     readonly recordingActive?: true;
+    readonly reauthRequired?: true;
     readonly status?: "deleted" | "already_deleted";
     readonly practiceLeftOwnerless?: boolean;
     readonly clerkIdentityRemoved?: boolean;
@@ -75,7 +76,8 @@ export interface StandaloneProviderNative {
   getProviderConfiguration(): Promise<{ enabled: boolean; coreOrigin: string; uploadOrigins: string[];
     /** Returned only when the sealed native identity and receiver profiles agree. */
     profile?: ProviderRuntimeProfile }>;
-  openProviderCore(request: { appointmentRef: string | null } | { destination: "onboarding" }): Promise<void>;
+  openProviderCore(request: { appointmentRef: string | null }
+    | { destination: "onboarding" | "privacy" }): Promise<void>;
 }
 
 export interface IOSRecordingOpenPlugin {

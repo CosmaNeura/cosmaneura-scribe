@@ -24,6 +24,8 @@ export interface ProviderApplicationHost {
   /** Fixed native account-level destination; no URL is supplied by the UI. */
   readonly openDashboard?: (signal: AbortSignal) => Promise<void>;
   readonly openPracticeSetup?: (signal: AbortSignal) => Promise<void>;
+  /** Opens https://cosmaneura.com/privacy in SFSafariViewController (same path as #593). */
+  readonly openPrivacyPolicy?: (signal: AbortSignal) => Promise<void>;
   readonly activateScribe?: (signal: AbortSignal, revision: string) => Promise<void>;
   /** Trusted host supports volatile, same-account native cessation recovery. */
   readonly supportsRecorderStopReauthentication?: true;
@@ -222,7 +224,7 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
           ? "Your session has expired. You are signed out."
           : "This account no longer has access. You are signed out.";
     }
-    actions.innerHTML = phase === "ready" ? `<details class="provider-account-menu"><summary>Account</summary><div class="provider-account-panel" role="group" aria-label="Account options">${button("sign-out", "Sign out")}${host.accountSelfDelete ? button("delete-account", "Delete account") : ""}<p data-provider-name></p>${host.cancellation ? button("cancel-scribe", cancellationReceipt ? "Cancellation status" : "Cancel Scribe access") : ""}${helpFooter()}</div></details>`
+    actions.innerHTML = phase === "ready" ? `<details class="provider-account-menu"><summary>Account</summary><div class="provider-account-panel" role="group" aria-label="Account options">${button("sign-out", "Sign out")}${host.accountSelfDelete ? button("delete-account", "Delete account") : ""}<p data-provider-name></p>${host.cancellation ? button("cancel-scribe", cancellationReceipt ? "Cancellation status" : "Cancel Scribe access") : ""}${host.openPrivacyPolicy ? button("privacy-policy", "Privacy Policy") : ""}${helpFooter()}</div></details>`
       : phase === "signingIn" ? button("sign-out", "Sign out") : "";
     const providerName = actions.querySelector<HTMLElement>("[data-provider-name]"); if (providerName) providerName.textContent = state?.providerDisplayName ?? "Your account";
     recovery.innerHTML = "";
@@ -632,6 +634,11 @@ export function mountProviderApplication(root: HTMLElement, host: ProviderApplic
       } else if (action === "dashboard") {
         if (state?.phase !== "ready" || cancellationReceipt?.phase !== "read-only-export" || !host.openDashboard) return;
         await host.openDashboard(new AbortController().signal);
+      } else if (action === "privacy-policy") {
+        if (state?.phase !== "ready" || !host.openPrivacyPolicy) return;
+        const menu = actions.querySelector<HTMLDetailsElement>(".provider-account-menu");
+        if (menu) menu.open = false;
+        await host.openPrivacyPolicy(new AbortController().signal);
       } else if (action === "practice-setup") {
         if (state?.phase !== "ready" || setup !== "practice" || !host.openPracticeSetup || cancellationReceipt || stopUnconfirmed) return;
         const revision = state.revision, abort = new AbortController(); setupAbort = abort;

@@ -7,6 +7,7 @@ const getState = vi.hoisted(() => vi.fn(async (): Promise<{
 let captured: {
   openPracticeSetup?: (signal: AbortSignal) => Promise<void>;
   openDashboard?: (signal: AbortSignal) => Promise<void>;
+  openPrivacyPolicy?: (signal: AbortSignal) => Promise<void>;
 } | undefined;
 
 vi.mock("@capacitor/core", () => ({
@@ -30,6 +31,7 @@ vi.mock("./application", () => ({
   mountProviderApplication: vi.fn((_r: unknown, host: {
     openPracticeSetup?: (signal: AbortSignal) => Promise<void>;
     openDashboard?: (signal: AbortSignal) => Promise<void>;
+    openPrivacyPolicy?: (signal: AbortSignal) => Promise<void>;
   }) => {
     captured = host;
     return async () => undefined;
@@ -102,5 +104,14 @@ describe("native-application in-app Core links", () => {
       [{ destination: "onboarding" }],
       [{ appointmentRef: null }],
     ]);
+  });
+
+  it("Privacy Policy routes to openProviderCore(privacy) for SFSafariViewController, never window.open", async () => {
+    mount();
+    expect(captured?.openPrivacyPolicy).toEqual(expect.any(Function));
+    await captured!.openPrivacyPolicy!(new AbortController().signal);
+    expect(openProviderCore).toHaveBeenCalledOnce();
+    expect(openProviderCore).toHaveBeenCalledWith({ destination: "privacy" });
+    expect(openSpy).not.toHaveBeenCalled();
   });
 });
