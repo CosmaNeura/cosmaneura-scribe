@@ -8,6 +8,13 @@ export function consentScript(spanish: boolean, videoCall: boolean): string {
       : "I'm going to use a recorder so I can focus on you — is that okay?";
 }
 
+/** Clinician-facing copy on the consent screen; switches with EN/ES like the spoken script. */
+export function secureProcessingCopy(spanish: boolean): string {
+  return spanish
+    ? "La grabación se procesa de forma segura para redactar la nota."
+    : "Your recording is securely processed to draft the note.";
+}
+
 export function recordingPreparationMarkup(options: { isIOS: boolean; language: LanguageMode;
   modality: "in_person" | "virtual" | "phone"; audio: "microphone" | "meeting"; consentPreparation?: boolean }): string {
   return `<section class="provider-preparation${options.isIOS ? "" : " provider-preparation-desktop"}"><h1>Start recording</h1>
@@ -42,6 +49,7 @@ export function recordingPreparationMarkup(options: { isIOS: boolean; language: 
       </select>
     </p>
     <p class="provider-preparation-label">Ask the patient:</p><blockquote class="provider-consent-script" data-consent-script></blockquote>
+    <p class="provider-consent-explanation" data-secure-processing>${secureProcessingCopy(options.language !== "en-US")}</p>
     <p class="provider-preparation-label" data-mic-check>Microphone check</p>
     <p class="provider-preparation-check"><span data-preflight-verdict role="status">Checking recording access…</span></p>
     <p class="provider-mic-check-hint">Uses the same readiness check as recording access. Live microphone levels appear after Start recording.</p>
