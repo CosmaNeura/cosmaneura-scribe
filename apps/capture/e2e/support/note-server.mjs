@@ -52,6 +52,10 @@ export async function installNoteServer(context, { loseSaveResponse, origin = "h
       expect(body.request_nonce).toMatch(/^[a-f0-9-]{36}$/u);
       const envelope = { contract_version: "1", workspace_id: scope.workspaceId, binding_ref: scope.bindingRef,
         request_nonce: body.request_nonce, checked_at: await clockNow() };
+      if (action === "capture-notes" && body.action === "source_refs") {
+        expect(body.expected_session_id).toBe(session);
+        await route.fulfill({ status: 404, body: "" }); return;
+      }
       calls.push(action === "capture-notes" ? body.action : action);
       if (action === "note-opening") {
         expect(body.expected_session_id).toBe(session);

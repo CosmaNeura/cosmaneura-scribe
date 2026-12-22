@@ -182,3 +182,158 @@ export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   return JSON.stringify(value);
 }
+
+/** Per-sentence source refs for a capture note (Core GET .../source-refs, version 1). */
+export type NoteSourceRefStatus = "supported" | "quote_fallback" | "review_required";
+export interface NoteSourceRefSentence {
+  readonly text: string;
+  readonly turn_ids: readonly string[];
+  readonly status: NoteSourceRefStatus;
+}
+export interface NoteSourceRefSection {
+  readonly section: string;
+  readonly sentences: readonly NoteSourceRefSentence[];
+}
+export interface NoteSourceRefTurn {
+  readonly turn_id: string;
+  readonly speaker: string;
+  readonly text: string;
+}
+export interface NoteSourceRefs {
+  readonly version: 1;
+  readonly note_id: string;
+  readonly sections: readonly NoteSourceRefSection[];
+  readonly turns: readonly NoteSourceRefTurn[];
+}
+
+/** Same agent-scribe prefix as draft read (`CoreCaptureClient.note`). */
+export const NOTE_SOURCE_REFS_PATH = "/service/v1/agent/scribe/capture-notes/{note_id}/source-refs";
+const SOURCE_REF_SECTIONS = new Set(["plan", "objective", "history"]);
+
+/** Path + draft-read query scope (binding/workspace/session/nonce). */
+export function noteSourceRefsPath(noteId: string, scope: {
+  readonly bindingRef: string; readonly workspaceId: string; readonly sessionId: string;
+  readonly requestNonce?: string;
+}): string {
+  const path = NOTE_SOURCE_REFS_PATH.replace("{note_id}", encodeURIComponent(noteId));
+  const query = new URLSearchParams({
+    binding_ref: scope.bindingRef,
+    workspace_id: scope.workspaceId,
+    request_nonce: scope.requestNonce ?? crypto.randomUUID(),
+    expected_session_id: scope.sessionId,
+  });
+  return `${path}?${query}`;
+}
+
+/**
+ * Closed parser for the source-refs contract (PR2 field-for-field). Separate from
+ * parseDraft: wrong shape, wrong version, or extra keys yield null so open/save
+ * keep today's note UI.
+ */
+export function parseNoteSourceRefs(value: unknown): NoteSourceRefs | null {
+  try {
+    if (!closed(value, "version,note_id,sections,turns") || value.version !== 1
+      || typeof value.note_id !== "string" || value.note_id.length === 0 || value.note_id.length > 200
+      || value.note_id.includes("\0") || !Array.isArray(value.sections) || value.sections.length > 100
+      || !Array.isArray(value.turns) || value.turns.length > 2000) return null;
+    const turns: NoteSourceRefTurn[] = [];
+    const turnIds = new Set<string>();
+    for (const item of value.turns) {
+      if (!closed(item, "turn_id,speaker,text") || !content(item.turn_id, 200)
+        || !content(item.speaker, 200) || typeof item.text !== "string" || item.text.length > 16_384
+        || item.text.includes("\0") || turnIds.has(item.turn_id)) return null;
+      turnIds.add(item.turn_id);
+      turns.push({ turn_id: item.turn_id, speaker: item.speaker, text: item.text });
+    }
+    const sections: NoteSourceRefSection[] = [];
+    const sectionKeys = new Set<string>();
+    for (const item of value.sections) {
+      if (!closed(item, "section,sentences") || typeof item.section !== "string"
+        || !SOURCE_REF_SECTIONS.has(item.section) || sectionKeys.has(item.section)
+        || !Array.isArray(item.sentences) || item.sentences.length > 500) return null;
+      sectionKeys.add(item.section);
+      const sentences: NoteSourceRefSentence[] = [];
+      for (const sentence of item.sentences) {
+        if (!closed(sentence, "text,turn_ids,status") || typeof sentence.text !== "string"
+          || sentence.text.length === 0 || sentence.text.length > 8_192 || sentence.text.includes("\0")
+          || !Array.isArray(sentence.turn_ids) || sentence.turn_ids.length > 100
+          || !["supported", "quote_fallback", "review_required"].includes(String(sentence.status))) return null;
+        const ids: string[] = [];
+        for (const turnId of sentence.turn_ids) {
+          if (!content(turnId, 200) || ids.includes(turnId)) return null;
+          ids.push(turnId);
+        }
+        sentences.push({ text: sentence.text, turn_ids: ids, status: sentence.status as NoteSourceRefStatus });
+      }
+      sections.push({ section: item.section, sentences });
+    }
+    return { version: 1, note_id: value.note_id, sections, turns };
+  } catch { return null; }
+}
+
+/** Match Plan/Objective/History (and SOAP-prefixed labels) to PR2 section keys. */
+export function sourceRefSectionForTitle(refs: NoteSourceRefs, sectionTitle: string): NoteSourceRefSection | null {
+  const key = sectionTitle.trim().replace(/^[SOAP]\s*[-–—:]\s*/iu, "").toLowerCase();
+  const section = refs.sections.find(entry => entry.section === key
+    || (key === "history of present illness" && entry.section === "history")
+    || (key === "hpi" && entry.section === "history")
+    || (key === "exam" && entry.section === "objective")
+    || (key === "physical exam" && entry.section === "objective")
+    || (key === "examination" && entry.section === "objective"));
+  if (!section || section.sentences.length === 0) return null;
+  return section;
+}
+
+export function sourceRefTurnsById(refs: NoteSourceRefs): ReadonlyMap<string, NoteSourceRefTurn> {
+  return new Map(refs.turns.map(turn => [turn.turn_id, turn]));
+}
+
+/**
+ * GET source-refs with the same agent-scribe scope as draft read. Returns data only
+ * on HTTP 200 with a valid version-1 body. 404 / transport / bad parse → null.
+ */
+export async function fetchNoteSourceRefs(noteId: string, options: {
+  get: (pathWithQuery: string, signal?: AbortSignal) => Promise<Response>;
+  scope: { readonly bindingRef: string; readonly workspaceId: string; readonly sessionId: string };
+  signal?: AbortSignal;
+}): Promise<NoteSourceRefs | null> {
+  if (!noteId) return null;
+  try {
+    const response = await options.get(noteSourceRefsPath(noteId, options.scope), options.signal);
+    if (response.status !== 200) return null;
+    return parseNoteSourceRefs(await response.json());
+  } catch { return null; }
+}
+
+/**
+ * Option B (Core #1154): read-only `source_refs` under the existing
+ * POST `/service/v1/agent/scribe/capture-notes` action, via `client.note(...)`.
+ * Receipt is `{ session_id }` plus the same version-1 payload as the GET.
+ * 404 / transport / bad parse / note mismatch → null (no sources; hide the tap).
+ * Does not extend CoreCaptureClient.note's action union; runtime action is
+ * `"source_refs"` until that client type grows with Core.
+ */
+export async function loadNoteSourceRefs(client: CoreCaptureClient, session: string,
+  schema: string, noteId: string): Promise<NoteSourceRefs | null> {
+  if (!noteId || !reference(schema, "doctor_note_schema") || !isUuid(session)) return null;
+  try {
+    // Cast only: CoreCaptureClient.note's typed action set predates Option B.
+    const receipt = await client.note(session,
+      "source_refs" as unknown as "read", schema);
+    return parseSourceRefsReceipt(receipt, session, noteId);
+  } catch {
+    return null;
+  }
+}
+
+/** Pull the closed GET payload out of a capture-notes `source_refs` receipt. */
+function parseSourceRefsReceipt(value: unknown, session: string, noteId: string): NoteSourceRefs | null {
+  if (!record(value) || value.session_id !== session || typeof value.note_id !== "string"
+    || value.note_id !== noteId) return null;
+  return parseNoteSourceRefs({
+    version: value.version,
+    note_id: value.note_id,
+    sections: value.sections,
+    turns: value.turns,
+  });
+}

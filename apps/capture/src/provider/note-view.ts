@@ -1,4 +1,4 @@
-import type { CoreDraft } from "./core-notes";
+import type { CoreDraft, NoteSourceRefs } from "./core-notes";
 import { noteSections } from "./note-sections";
 import { escapeText } from "./visit-list-view";
 import { noteEditorPosition, restoreNoteEditorPosition, type NoteEditorPosition } from "./note-editor-state";
@@ -39,7 +39,8 @@ export function noteConversationView(note: HTMLElement, shown: boolean, lastFiel
   return position;
 }
 
-export function noteView(draft: CoreDraft, patient: string, conversation: string, unassignedSpeakers = false): string {
+export function noteView(draft: CoreDraft, patient: string, conversation: string, unassignedSpeakers = false,
+  sourceRefs: NoteSourceRefs | null = null): string {
   return `<section class="provider-note" data-note-view="note" data-conversation="hidden">
     <div class="provider-save-bar provider-note-actions"><button class="provider-primary" data-workspace-action="finish-note">Save and review</button><p class="provider-draft-status"><span data-note-save-state role="status" aria-atomic="true">Draft saved</span></p></div>
     <div class="provider-note-heading"><h1>${escapeText(patient)}</h1></div>
@@ -49,7 +50,7 @@ export function noteView(draft: CoreDraft, patient: string, conversation: string
     <p class="provider-note-review-help">Review the note, then save it for the dashboard.</p>
     ${unassignedSpeakers ? '<p class="provider-note-review-help" role="status">Some speakers are not identified. Use Speakers to identify the patient and clinician. Keep “Not sure” for any voice you cannot identify.</p>' : ''}
     ${draft.reviewed_source.capture_continuity ? '<p class="provider-warning" role="status">Some speech may be missing. Check this note against the conversation.</p>' : ''}
-    <scribe-private-note mode="note"></scribe-private-note><div class="provider-note-grid"><div class="provider-note-editor" tabindex="0" role="region" aria-label="Draft note">${noteSections(draft)}
+    <scribe-private-note mode="note"></scribe-private-note><div class="provider-note-grid"><div class="provider-note-editor" tabindex="0" role="region" aria-label="Draft note">${noteSections(draft, sourceRefs)}
       <details class="provider-note-guidance"><summary>About this draft</summary><p>${escapeText(draft.note_type)} · Clinical review is still required. Transcript and speaker corrections keep the original transcript and saved notes. You can then choose Prepare updated draft.</p></details>
     </div><aside class="provider-note-evidence" hidden><p class="provider-note-mobile-context">${escapeText(patient)}</p><div class="provider-note-source-toolbar"></div><div data-note-transcript-scroll tabindex="0" role="region" aria-label="Recording transcript">${conversation}</div></aside></div>
     <p class="provider-support">Still stuck? Email <a href="mailto:dev@cosmaneura.com">dev@cosmaneura.com</a></p></section>`;

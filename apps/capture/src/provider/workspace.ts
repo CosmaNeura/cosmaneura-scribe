@@ -14,7 +14,7 @@ import { bindTranscriptPlayback } from "../../../review-ui/src/passage-playback"
 import { CoreCaptureBff, CoreCaptureClient, ProviderEncounterRecoveryError, requireValue, reference,
   type LanguageMode } from "./core-client";
 import { canonical, noteTemplates, parseDraft, pendingSave, resolveNote, checkNoteSave, reviewedSource, sameSource, saveNote,
-  preferredNoteTemplate, type CoreDraft, type CoreNoteTemplate, type PendingNoteSave, type ReviewedSource } from "./core-notes";
+  preferredNoteTemplate, loadNoteSourceRefs, type CoreDraft, type CoreNoteTemplate, type PendingNoteSave, type ReviewedSource } from "./core-notes";
 import { activeNotePreparation, appendNotePreparationSuccessor, assertProgress, MAX_NOTE_PREPARATION_SUCCESSORS, newerNoteSource, type JournalSnapshot, type ProviderProgress } from "./workspace-journal";
 import type { ProviderWorkspaceHost, AuthorizedProviderEncounter, ProviderRecorderResources, ProviderEncounter } from "./workspace-contracts";
 export type { ProviderWorkspaceHost, AuthorizedProviderEncounter, ProviderRecorderResources, ProviderEncounter } from "./workspace-contracts";
@@ -1450,6 +1450,8 @@ export function mountProviderWorkspace(root: HTMLElement, host: ProviderWorkspac
     const sourceNavigation = bindNoteSourceNavigation(content, {
       current: () => authorized(n) && context === activeContext && draft && noteTranscript ? { draft, view: noteTranscript } : null,
       revealTranscript: remember => setNoteView(true, remember), returnToNote: () => setNoteView(false),
+      loadSourceRefs: async (noteId, signal) => (!client || signal.aborted || !draft ? null
+        : loadNoteSourceRefs(client, draft.session_id, draft.schema_ref, noteId)),
     });
     refreshNoteSources = sourceNavigation.refresh;
     noteAutosave = new NoteAutosave({ active: () => authorized(n) && context === activeContext,
