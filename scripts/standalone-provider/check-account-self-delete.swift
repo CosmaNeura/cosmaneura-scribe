@@ -59,11 +59,14 @@ struct CheckAccountSelfDelete {
             origin: "https://app.cosmaneura.com", statusCode: 200,
             body: try body("already_deleted", practiceLeftOwnerless: true, clerkIdentityRemoved: true)),
             status: "already_deleted")
-        for (code, key) in [(401, "unauthorized"), (410, "gone"), (404, "unavailable"), (503, "retryable")] {
+        for (code, key) in [(401, "unauthorized"), (403, "reauthRequired"), (410, "gone"),
+                            (404, "unavailable"), (503, "retryable")] {
             try expectFlag(AccountSelfDeleteContract.resolve(
                 origin: "https://staging-app.cosmaneura.com", statusCode: code, body: nil), key: key)
         }
         try expectFlag(AccountSelfDeleteContract.bridgePayload(for: .recordingActive), key: "recordingActive")
+        try require(AccountSelfDeleteContract.reauthRequiredMessage
+            == "For security, sign out, sign in again, then delete your account.")
         for code in [409, 422, 500, 502] {
             try require(AccountSelfDeleteContract.resolve(
                 origin: "https://staging-app.cosmaneura.com", statusCode: code, body: nil) == nil)
