@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createScribeCancellation } from "../../capture/src/provider/cancellation";
 import { exact } from "../../capture/src/provider/desktop-host-protocol";
+import { SCRIBE_CANCELLATION_DIRECTORY_NAME, scribeCancellationRecoveryScope } from "./desktop-clinical-purge.js";
 import { openDeviceCustody, type DeviceProtection } from "./device-custody.js";
 import { DurableDesktopRecordStore } from "./durable-record-store.js";
 import { desktopJournalRecords } from "./durable-provider-records.js";
@@ -13,9 +13,8 @@ export function desktopScribeCancellation(native: NativeProviderClient, director
     state: () => native.getState(),
     records: async (account, signal) => {
       const linked = AbortSignal.any([signal, lifetime, native.signal]);
-      const digest = createHash("sha256").update("scribe-cancellation-v1:" + account).digest("hex");
-      const recoveryScope = `${digest.slice(0,8)}-${digest.slice(8,12)}-5${digest.slice(13,16)}-8${digest.slice(17,20)}-${digest.slice(20,32)}`;
-      const root = join(directory, "scribe-cancellation-v1");
+      const recoveryScope = scribeCancellationRecoveryScope(account);
+      const root = join(directory, SCRIBE_CANCELLATION_DIRECTORY_NAME);
       const custody = await openDeviceCustody(root, protection, { recoveryScope, workspaceId }, linked);
       try {
         const store = await DurableDesktopRecordStore.open({ directory: root, recoveryScope, workspaceId, key: custody.key });
