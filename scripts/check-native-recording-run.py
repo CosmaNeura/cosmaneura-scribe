@@ -262,7 +262,8 @@ def main() -> None:
                 mint_call = handler[token_idx:mint_end + 1] if mint_end > token_idx else ""
                 if "nativeSessionWithoutOrigin: true" not in mint_call:
                     raise SystemExit(
-                        f"deleteAccount must mint with nativeSessionWithoutOrigin: true in {relative}"
+                        "deleteAccount must mint with "
+                        f"nativeSessionWithoutOrigin: true in {relative}"
                     )
                 continue
             binding_executable = str(target / "binding-checks")
