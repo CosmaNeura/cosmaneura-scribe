@@ -323,3 +323,32 @@ test("deleteAccount clinical id once before attempt; CAS clear; restore owner", 
   assert.match(store, /clearActiveWriteAccount\(ifMatches/u);
   assert.match(store, /restoreOwnerEntryLocked/u);
 });
+
+test("deleteAccount mints with nativeSessionWithoutOrigin like catalog/provider", async () => {
+  const plugin = await source("../../cosmas-native-auth/Bridge/CosmasWorkspaceAuthPlugin.swift");
+  const desktop = await source(
+    "../../../../../scripts/standalone-provider/DesktopProviderMain.swift",
+  );
+  for (const [label, text] of [["plugin", plugin], ["desktop", desktop]]) {
+    const marker = text.includes("func deleteAccount")
+      ? "func deleteAccount"
+      : 'case "deleteAccount"';
+    const start = text.indexOf(marker);
+    assert.ok(start >= 0, `${label} deleteAccount handler`);
+    const body = text.slice(start, start + 2800);
+    const mint = body.match(
+      /mintToken:\s*\{[\s\S]*?auth\.token\([\s\S]*?\)/,
+    );
+    assert.ok(mint, `${label} mintToken auth.token call`);
+    assert.match(
+      mint[0],
+      /nativeSessionWithoutOrigin:\s*true/,
+      `${label} deleteAccount must opt into azp-absent native session policy`,
+    );
+    assert.doesNotMatch(
+      mint[0],
+      /auth\.token\(\s*expectedRevision:\s*revision\s*\)/,
+      `${label} deleteAccount must not use default azp-required mint`,
+    );
+  }
+});
