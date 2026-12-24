@@ -150,7 +150,9 @@ import ScribeStorePipe
             guard let payload = await AccountSelfDeleteContract.attempt(
                 holdsOrOpeningRecording: { false }, origin: origin,
                 mintToken: {
-                    let token = try await auth.token(expectedRevision: revision)
+                    // Native Clerk sessions omit azp; match catalog/provider mint policy.
+                    let token = try await auth.token(
+                        expectedRevision: revision, nativeSessionWithoutOrigin: true)
                     guard auth.state().phase == .ready, auth.state().revision == revision
                     else { throw URLError(.userAuthenticationRequired) }
                     return token

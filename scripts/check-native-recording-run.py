@@ -258,6 +258,13 @@ def main() -> None:
                 held = handler.find("holdsOrOpeningRecording")
                 if not (0 <= held < token_idx):
                     raise SystemExit(f"must refuse recording before token in {relative}")
+                mint_end = handler.find(")", token_idx)
+                mint_call = handler[token_idx:mint_end + 1] if mint_end > token_idx else ""
+                if "nativeSessionWithoutOrigin: true" not in mint_call:
+                    raise SystemExit(
+                        "deleteAccount must mint with "
+                        f"nativeSessionWithoutOrigin: true in {relative}"
+                    )
                 continue
             binding_executable = str(target / "binding-checks")
             run(
